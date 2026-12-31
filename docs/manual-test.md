@@ -1,6 +1,6 @@
 # Manual test checklist
 
-The automated tests cover the logic, the HTTP API and the SillyTavern side, including a full run inside a real SillyTavern 1.19 with a stand-in for WhatsApp. They can't pair a real phone. This checklist covers what only a real phone can show. Use the spare number for WhatsChat, and a second phone (or a friend) as the "contact".
+The automated tests cover the logic, the HTTP API and the SillyTavern side, including full runs inside real SillyTavern 1.19 and 1.20.2 with a stand-in for WhatsApp. They can't pair a real phone. This checklist covers what only a real phone can show. Use the spare number for WhatsChat, and a second phone (or a friend) as the "contact".
 
 Before starting: SillyTavern is running with a working AI connection, WhatsChat is installed (see the README), and a SillyTavern tab is open.
 
@@ -56,6 +56,15 @@ Before starting: SillyTavern is running with a working AI connection, WhatsChat 
 - [ ] Change a setting (e.g. the response length) in your tab, then send a message. The console logs "Reloading to pick up changes before replying", and the reply uses the new setting.
 - [ ] If SillyTavern has a login: before saving it, the panel says SillyTavern asks for one; after **Save login**, it runs.
 - [ ] Stop SillyTavern. `ps aux | grep headless_shell` shows nothing left behind.
+
+## Texting first
+
+- [ ] Tick **Can text first** on a contact who hasn't messaged yet, and Save. The line under them says it's waiting for them to message first, and **Try now** is refused.
+- [ ] Send a message from that phone mentioning something coming up ("exam on Thursday"). It's answered as usual.
+- [ ] Click **Try now**. Either a message arrives, with "typing…" first, or the panel says the character chose not to text. If a message arrives, it's in the SillyTavern chat, and the question the character was asked is not.
+- [ ] Leave the chat alone for about 35 minutes. The panel shows what the character plans to ask about, with a sensible date.
+- [ ] Don't answer two messages in a row. The panel says **Paused**, and **Try now** is refused. Write back: it's no longer paused.
+- [ ] Leave it on for a few days. Nothing arrives during quiet hours (check with a contact in another time zone if you have one), and never more than the daily limit.
 
 ## Shutdown
 

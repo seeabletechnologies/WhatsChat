@@ -24,6 +24,13 @@ describe('initiatePrompt', () => {
         expect(prompt).toContain('Keep it short.');
     });
 
+    it('only says it has been quiet when it has', () => {
+        const ask = (lastActivityAt: number) =>
+            initiatePrompt({ reason: 'check-in', state: { ...state, lastActivityAt }, now: NOW, timeZone: zone, note: null });
+        expect(ask(NOW - 9 * HOUR)).toContain("It's been quiet for a while");
+        expect(ask(NOW - 60_000)).not.toContain('quiet for a while');
+    });
+
     it('mentions unanswered messages, and defuses macros in a noted topic', () => {
         const prompt = initiatePrompt({
             reason: 'follow-up', topic: 'the {{setvar::x::1}} exam', state: { ...state, unanswered: 1 }, now: NOW, timeZone: zone, note: null,

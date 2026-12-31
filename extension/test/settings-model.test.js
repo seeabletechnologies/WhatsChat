@@ -83,8 +83,9 @@ describe('contacts', () => {
         expect(describeProactive({ ...base, state: 'never-messaged' }, time)).toContain('Waiting for them');
         expect(describeProactive({ ...base, state: 'unanswered' }, time)).toContain('Paused');
         expect(describeProactive({ ...base, followUps: [{ at: 5, topic: 'the trip' }], lastAsked: { at: 3, result: 'declined' } }, time)).toBe(
-            'Texted first 0 of 2 times today. Last asked t3: it chose not to text. Plans to ask about: the trip (t5).',
+            "Hasn't texted first today (limit 2). Last asked t3: it chose not to text. Plans to ask about: the trip (t5).",
         );
+        expect(describeProactive({ ...base, sentToday: 3 }, time)).toBe('Texted first 3 times today (limit 2).');
         expect(describeTryProblem('no-page')).toContain('Background replies');
     });
 

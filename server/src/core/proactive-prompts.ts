@@ -33,8 +33,9 @@ export function initiatePrompt(input: {
     note: string | null;
 }): string {
     const { state, now } = input;
+    const isQuiet = state.lastActivityAt === null || now - state.lastActivityAt >= HOUR;
     const lines = [
-        `[It's ${describeMoment(now, input.timeZone)} for {{user}}. ${describeSilence(state, now)} ${describeReason(input.reason, input.topic)}`,
+        `[It's ${describeMoment(now, input.timeZone)} for {{user}}. ${describeSilence(state, now)} ${describeReason(input.reason, input.topic, isQuiet)}`,
         `Decide whether {{char}}, being who they are, would really text {{user}} on WhatsApp right now without being texted first. ` +
             `If not, reply with exactly ${NO_MESSAGE} and nothing else.`,
         'If so, reply with only the message {{char}} sends. Make it natural and specific to {{user}} and what they have talked about. ' +
@@ -112,7 +113,7 @@ function describeSilence(state: ContactState, now: number): string {
     return `${last} {{char}} has since sent ${count} {{user}} hasn't answered.`;
 }
 
-function describeReason(reason: InitiateReason, topic: string | undefined): string {
+function describeReason(reason: InitiateReason, topic: string | undefined, isQuiet: boolean): string {
     switch (reason) {
         case 'follow-up':
             return `{{char}} had meant to ask {{user}} about this around now: ${neutraliseMacros(topic ?? '')}.`;
@@ -121,7 +122,8 @@ function describeReason(reason: InitiateReason, topic: string | undefined): stri
         case 'evening':
             return '{{user}} is probably winding down for the night, so {{char}} might say good night.';
         case 'check-in':
-            return "It's been quiet for a while, so {{char}} might check in, share something or pick up an earlier topic.";
+            // "Try now" can ask straight after a conversation.
+            return `${isQuiet ? "It's been quiet for a while, so " : ''}{{char}} might check in, share something or pick up an earlier topic.`;
     }
 }
 

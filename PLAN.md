@@ -68,7 +68,7 @@ The transport only emits 1:1 text messages. It drops groups, broadcasts, status 
 - **bridge-service**: the composition logic. Messages are marked read **only once a batch is claimed**, so nothing reads "seen" while SillyTavern is closed.
 
 ### HTTP (`/api/plugins/whatschat`)
-`GET /status`, `GET /qr` (PNG data URL), `GET|PUT /config`, `POST /connect|/disconnect|/logout`, `GET /events` (SSE: `status`, `batch`, `batch-cancelled`), `POST /batches/:id/claim|/reply|/fail`. **There's deliberately no endpoint that sends text to an arbitrary number.** A reply can only answer a batch the contact started, and only allowlisted contacts produce batches.
+`GET /status`, `GET /qr` (PNG data URL), `GET|PUT /config`, `POST /connect|/disconnect|/logout`, `GET /events` (SSE: `status`, `batch`, `batch-cancelled`), `POST /batches/:id/claim|/reply|/fail`. **There's deliberately no endpoint that sends text to an arbitrary number.** A reply can only answer a batch the contact started, and only allowlisted contacts produce batches. (Section 9 adds messages the character starts, for contacts who have already messaged.)
 
 ### Config (`server/src/config/`)
 A zod schema with defaults and a `version` field. It's persisted atomically (temp file + rename) to `<plugin>/data/config.json`, and the Baileys session goes in `<plugin>/data/auth/`. Both are gitignored, and `WHATSCHAT_DATA_DIR` overrides the location. The server config is the **single source of truth**: the extension reads and writes it through `/config` and keeps no settings of its own beyond UI state. Sections are `enabled`, `contacts[] {id, label, enabled, characterAvatar, chatFile?, preset?}`, `realistic {preset, injectNote, note, overrides}`, `inbound {quietMs, maxWaitMs, maxMessages, mediaPlaceholders, neutraliseMacros}`, `cleaner`, `splitter`, `dispatch {leaseMs, maxAgeMs}`, `sillytavern {restorePreviousChat}` and `whatsapp {markOnlineOnConnect}`.
@@ -161,3 +161,21 @@ Requested so replies work with no browser tab open, on an Ubuntu server.
   - Memory was about 0.5 GB for the hidden Chromium.
 - **AI connection:** SillyTavern only connects to the AI on page load if "Auto-connect to Last Server" is on, and it skips generating while disconnected. The hidden page therefore receives its settings with `auto_connect` forced on, in memory only. Before claiming a batch it waits up to 20 s for the connection, and it reloads to reconnect at most once a minute. It reports its connection to the panel. Verified end to end with auto-connect off: replies worked and `settings.json` kept `auto_connect: false`. For custom Chat Completion endpoints, SillyTavern skips the status check, so "connected" means what SillyTavern's own UI shows.
 - **Not verified here:** the browser download itself (`npm run browser:install`), because Playwright's CDN is blocked from the build container. The command and its target were checked with `--dry-run`.
+
+## 9. Texting first (added after v1)
+
+Requested so characters can start conversations. Decided with the user: all three kinds of moment, 2 a day, quiet from 10pm to 8am, stop after 2 ignored, one general time zone with an optional one per contact.
+
+- **Planner** (`proactive-planner.ts`, pure): state, rules, clock and RNG in; new state and at most one job out. Follow-ups come first, then good morning/good night, then check-ins. Room under the daily cap is kept for follow-ups due later that day. A blocked follow-up moves to when the limit has passed; other moments are skipped or re-planned. Missed moments (server off) are not sent late in a burst.
+- **Coordinator** (`proactive.ts`): once a minute, looks for a due job and hands it to the dispatcher, only when nothing else is waiting. An unclaimed job is dropped when a real message arrives. If the contact writes while the character is thinking, its answer is discarded and their message is answered instead.
+- **Asking:** SillyTavern's `generateQuietPrompt`, which uses the full prompt and chat without adding to it. The page posts the raw answer to `/batches/:id/answer`; the server decides, and only then does the page add the message to the chat (`saveReply`) and post `/reply`. The server sends the text it accepted, whatever `/reply` says.
+- **Never cold:** a job needs a stored reply address, which only exists once the contact has messaged. Changing a contact's character clears the history, so the new one waits for a message too.
+- **State** is in `data/proactive.json` (0600, atomic writes), so limits survive restarts.
+- **Time zones:** `Intl` only, no dependency. The panel suggests the browser's zone because servers are usually on UTC.
+- **Tests:** besides unit tests, three simulated weeks per seed (six seeds, four setups, across a clock change) assert that no limit is ever broken.
+- **Verified in real SillyTavern 1.20.2** (commit ee4bd4f) with a stand-in for WhatsApp and a mock AI:
+  - With no tab open: refused before they had messaged; texted first; declined without touching the chat; the next reply saw the unprompted message in its history; a follow-up was noted after a restart, and a due check-in was sent by itself; it worked when the hidden page had to reload first.
+  - With background replies off: worked through an open tab, which went back to its own chat; settings saved from the panel; a third message in a row was refused until they wrote again.
+  - Ordinary replies, both ways, also worked on 1.20.2.
+- **SillyTavern 1.19:** not run there. Its source has the same functions, and the code paths used are identical.
+- **Not verified here:** how well real AI models judge when to text, and anything against WhatsApp's real servers.

@@ -243,7 +243,9 @@ export function describeProactive(status, formatTime) {
     if (status.state === 'unanswered') {
         lines.push("Paused: they haven't answered the last messages. It carries on once they write.");
     } else {
-        lines.push(`Texted first ${String(status.sentToday)} of ${String(status.maxPerDay)} times today.`);
+        // "Try now" can go over the limit, so don't say "4 of 3".
+        const times = status.sentToday === 1 ? 'once' : `${String(status.sentToday)} times`;
+        lines.push(`${status.sentToday === 0 ? "Hasn't texted first today" : `Texted first ${times} today`} (limit ${String(status.maxPerDay)}).`);
     }
     if (status.lastAsked) {
         const results = { texted: 'it texted', declined: 'it chose not to text', failed: "it couldn't be asked" };

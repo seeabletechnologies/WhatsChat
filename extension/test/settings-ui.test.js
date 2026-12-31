@@ -229,7 +229,7 @@ describe('SettingsPanel', () => {
         };
         expect($('[data-role="proactive-text"]').textContent).toBe('');
         await panel.showStatus(status);
-        expect($('[data-role="proactive-text"]').textContent).toMatch(/Texted first 1 of 2 times today\. Plans to ask about: how the exam went \(/);
+        expect($('[data-role="proactive-text"]').textContent).toMatch(/Texted first once today \(limit 2\)\. Plans to ask about: how the exam went \(/);
         // Still there after the form is filled in again.
         panel.showConfig(structuredClone(CONFIG));
         expect($('[data-role="proactive-text"]').textContent).toContain('how the exam went');

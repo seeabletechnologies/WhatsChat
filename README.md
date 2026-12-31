@@ -2,13 +2,13 @@
 
 Chat with your SillyTavern characters over WhatsApp. When someone on your approved list messages your spare WhatsApp number, their messages go into the SillyTavern chat you've mapped to them, and the character's reply goes back over WhatsApp. An optional "realistic texting" mode makes replies read and arrive like texts from a real person: short messages, read receipts, "typing…", and natural pauses.
 
-It's built for personal use on a spare number. It only ever replies to people on your list who messaged first. There is no way to message anyone else, and nothing for bulk messaging.
+It's built for personal use on a spare number. It only ever messages people on your list who have messaged first. If you switch it on for someone, their character can also [text first](#texting-first) now and then. There is no way to message anyone else, and nothing for bulk messaging.
 
 > WhatsChat uses [Baileys](https://github.com/WhiskeySockets/Baileys), an unofficial WhatsApp Web client. Using unofficial clients is against WhatsApp's terms and can get a number banned. Use a spare number you can afford to lose.
 
 ## What you need
 
-- SillyTavern 1.19 or newer, with an AI connection that works for normal chatting.
+- SillyTavern 1.19 or newer (tested on 1.19 and 1.20.2), with an AI connection that works for normal chatting.
 - Git and Node.js 20 or newer. SillyTavern already needs both.
 - A phone with WhatsApp on the spare number, to scan a QR code once.
 - Either a SillyTavern tab left open in a browser, or **background replies** turned on (see below). Replies are written by SillyTavern's page, so one of the two has to be running.
@@ -112,6 +112,35 @@ The hidden copy connects to the AI by itself when it starts, even if **Auto-conn
 - **Memory:** it uses about 0.5 GB of RAM. On a 1 GB server that may be too much.
 - **If something goes wrong**, the panel says what in plain words, and any open tab handles replies in the meantime. **Try again** restarts it once you've fixed the problem.
 
+## Texting first
+
+A character can start a conversation by itself, the way a friend would. It's off until you tick **Can text first** on a contact and save.
+
+At certain moments, WhatsChat privately asks the character whether it would really text this person right now. It's told the time where they are, how long it's been, and why it might want to. The character can say no, and then nothing is sent and nothing is added to the chat. If it says yes, its message goes into the chat and out over WhatsApp with the usual "typing…" and pauses.
+
+There are three kinds of moment, and you can turn each one off:
+
+- **Follow-ups.** Half an hour after a conversation goes quiet, the character looks it over and notes up to three things worth asking about later, and when ("their exam is on Thursday"). You can see these under the contact, and **Forget these** clears them.
+- **Good morning and good night.** Considered on some days only, at a different time each day.
+- **Check-ins**, 8 to 24 hours after the last message.
+
+### Limits
+
+- It never texts someone who hasn't messaged that character first.
+- At most 2 a day per person, at least 3 hours apart.
+- Never between 10pm and 8am **where they are**. Your own time zone is filled in from your browser. If someone lives elsewhere, set theirs on their contact.
+- Never during a conversation, or within an hour of one.
+- After 2 unanswered messages it stops until they write again.
+
+You can change the daily number, the quiet hours and when it stops in the panel. **Try now** asks the character straight away, which is handy for testing. It skips the timing limits, but not the first or last rule above.
+
+### Good to know
+
+- It needs background replies running or a SillyTavern tab open.
+- Every time the character is asked costs one AI request, even if it says no. That's a few a day per person at most, plus one after each conversation for follow-ups.
+- How sensible it is depends on your AI. A small model may say yes too often, or miss things worth following up.
+- Automated messages nobody asked for are the sort of thing WhatsApp looks for. Only switch this on for people who know about it and are happy to get them.
+
 ## How it behaves
 
 - **Quick messages are grouped.** People often send a thought as several quick messages. WhatsChat waits until they stop for a few seconds (6 by default), then hands them to the character as one message.
@@ -141,6 +170,7 @@ Everything WhatsChat stores is in `plugins/whatschat/data/` (or the folder named
 
 - `config.json` holds your settings and contacts.
 - `auth/` is the WhatsApp session, effectively the key to the account. It's only readable by your user. Don't share it.
+- `proactive.json` holds what texting first needs: when each person last wrote, when their character last texted, and what it plans to ask about. It's only readable by your user.
 - `background-login.json` holds the SillyTavern login for background replies, if you saved one. It's only readable by your user.
 
 **Log out of WhatsApp** in the panel unlinks this computer from the phone and deletes `auth/`.
@@ -156,6 +186,7 @@ Everything WhatsChat stores is in `plugins/whatschat/data/` (or the folder named
 | A contact's messages are ignored | Check the number has the right country code. SillyTavern's console logs `Ignored a message from …: not on the allowlist`. If that shows `lid:12345…` instead of a phone number, WhatsApp hid the number: add a contact with exactly that `lid:…` text as the number. |
 | "Couldn't reply to …" pop-up | SillyTavern couldn't generate. Usually the AI connection is down, or the mapped chat or character was deleted. The message is skipped. |
 | "The reply … wasn't sent (it was empty …)" | After removing narration and formatting, nothing was left. Try the instruction note, or a different style. |
+| A character never texts first | Look at the line under the contact. It must have been messaged first, and it may simply have chosen not to. Click **Try now** to test. "It couldn't be asked" means SillyTavern isn't connected to the AI. |
 | Background: "Chromium is not installed" | In `plugins/whatschat`, run `npm run browser:install` as the user that runs SillyTavern, then click **Try again**. |
 | Background: "Chromium is missing system libraries" | Run `sudo env "PATH=$PATH" npm run browser:deps` once in `plugins/whatschat`, then **Try again**. |
 | Background: "SillyTavern asks for a username and password" / "didn't accept the login" | Enter or fix the login under **SillyTavern login and advanced options**. WhatsChat doesn't keep retrying a wrong password, so SillyTavern won't lock this machine out. |
