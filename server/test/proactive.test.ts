@@ -109,7 +109,12 @@ describe('texting first', () => {
         expect(transport.sent().slice(before)).toEqual(['hey, still on for later?']);
         expect(transport.calls.slice(calls).map((c) => c.kind)).toEqual(['setTyping', 'sendText']); // no read receipt
         expect(store.get(ALICE)).toMatchObject({ unanswered: 1, sent: [expect.any(Number)] });
-        expect(coordinator.status()).toEqual([{ contactId: ALICE, state: 'ready', sentToday: 1, maxPerDay: 2, followUps: [] }]);
+        expect(coordinator.status()).toEqual([
+            {
+                contactId: ALICE, state: 'ready', sentToday: 1, maxPerDay: 2, followUps: [],
+                lastAsked: { at: expect.any(Number) as number, result: 'texted' },
+            },
+        ]);
     });
 
     it('sends nothing when the character would not text, or only narrates', async () => {
@@ -120,6 +125,7 @@ describe('texting first', () => {
             service.claim(job.id, 'page');
             expect(service.answer(job.id, 'page', answer)).toEqual({ ok: true, send: false });
             expect(service.reply(job.id, 'page', { text: 'sneaky' })).toEqual({ ok: false, reason: 'not-claimed' });
+            expect(coordinator.status()[0]?.lastAsked?.result).toBe(answer === 'NO_MESSAGE' ? 'declined' : 'failed');
         }
         await vi.advanceTimersByTimeAsync(MINUTE);
         expect(transport.sent()).toEqual(['hello']);

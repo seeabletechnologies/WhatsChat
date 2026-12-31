@@ -7,6 +7,7 @@
 /**
  * @typedef {import('./api-client.js').BridgeStatus} BridgeStatus
  * @typedef {import('./api-client.js').BackgroundStatus} BackgroundStatus
+ * @typedef {import('./api-client.js').ProactiveStatus} ProactiveStatus
  */
 
 export const PRESETS = /** @type {const} */ ([
@@ -176,11 +177,13 @@ export function formToOverrides(form, existing = {}) {
  * @property {string} characterAvatar
  * @property {string} chatFile "" means "start a new chat on the first message"
  * @property {string} preset "" means "use the default style"
+ * @property {boolean} proactive Whether the character may text them first
+ * @property {string} timeZone "" means "same as mine"
  */
 
 /** @returns {ContactForm} */
 export function emptyContact() {
-    return { id: '', label: '', enabled: true, characterAvatar: '', chatFile: '', preset: '' };
+    return { id: '', label: '', enabled: true, characterAvatar: '', chatFile: '', preset: '', proactive: false, timeZone: '' };
 }
 
 /**
@@ -195,6 +198,8 @@ export function contactToForm(contact) {
         characterAvatar: String(contact['characterAvatar'] ?? ''),
         chatFile: String(contact['chatFile'] ?? ''),
         preset: String(contact['preset'] ?? ''),
+        proactive: contact['proactive'] === true,
+        timeZone: String(contact['timeZone'] ?? ''),
     };
 }
 
@@ -212,14 +217,60 @@ export function formToContact(form, original, latest) {
     contact['enabled'] = form.enabled;
     contact['characterAvatar'] = form.characterAvatar;
     // The server fills in the chat it created for a contact on its first message. Don't
-    // overwrite that with a stale blank if the panel was opened before it happened.
-    const sameCharacter = latest?.['characterAvatar'] === form.characterAvatar;
-    const chatFile = form.chatFile || (sameCharacter ? latest?.['chatFile'] : undefined);
+    // overwrite that with a stale blank if the panel was opened before it happened. (If the
+    // contact had a chat when the panel was filled in, a blank means someone chose a new one.)
+    const mayBeStale = !original?.['chatFile'] && latest?.['characterAvatar'] === form.characterAvatar;
+    const chatFile = form.chatFile || (mayBeStale ? latest?.['chatFile'] : undefined);
     if (chatFile) contact['chatFile'] = chatFile;
     else delete contact['chatFile'];
     if (form.preset) contact['preset'] = form.preset;
     else delete contact['preset'];
+    contact['proactive'] = form.proactive;
+    if (form.timeZone.trim()) contact['timeZone'] = form.timeZone.trim();
+    else delete contact['timeZone'];
     return contact;
+}
+
+/**
+ * What to show under a contact whose character may text first. "" when it may not.
+ * @param {ProactiveStatus | undefined} status
+ * @param {(at: number) => string} formatTime
+ */
+export function describeProactive(status, formatTime) {
+    if (!status) return '';
+    if (status.state === 'never-messaged') return 'Waiting for them to message the character first.';
+    const lines = [];
+    if (status.state === 'unanswered') {
+        lines.push("Paused: they haven't answered the last messages. It carries on once they write.");
+    } else {
+        lines.push(`Texted first ${String(status.sentToday)} of ${String(status.maxPerDay)} times today.`);
+    }
+    if (status.lastAsked) {
+        const results = { texted: 'it texted', declined: 'it chose not to text', failed: "it couldn't be asked" };
+        lines.push(`Last asked ${formatTime(status.lastAsked.at)}: ${results[status.lastAsked.result]}.`);
+    }
+    if (status.followUps.length > 0) {
+        lines.push(`Plans to ask about: ${status.followUps.map((f) => `${f.topic} (${formatTime(f.at)})`).join('; ')}.`);
+    }
+    return lines.join(' ');
+}
+
+/** Why "Try now" did nothing. @param {string} reason */
+export function describeTryProblem(reason) {
+    switch (reason) {
+        case 'never-messaged':
+            return 'They need to message this character first.';
+        case 'unanswered':
+            return "They haven't answered its last messages, so it won't send another until they write.";
+        case 'no-page':
+            return "The hidden copy of SillyTavern isn't ready. Check Background replies.";
+        case 'busy':
+            return 'Something else is being handled right now, or WhatsApp is not connected. Try again in a minute.';
+        case 'unknown-contact':
+            return 'Tick "Can text first" for this contact and save, then try again.';
+        default:
+            return reason;
+    }
 }
 
 /**

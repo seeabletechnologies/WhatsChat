@@ -52,6 +52,13 @@ export interface ProactiveStatus {
     readonly sentToday: number;
     readonly maxPerDay: number;
     readonly followUps: readonly { readonly at: number; readonly topic: string }[];
+    /** The last time the character was asked whether it would text (since the server started). */
+    readonly lastAsked?: LastAsked;
+}
+
+export interface LastAsked {
+    readonly at: number;
+    readonly result: 'texted' | 'declined' | 'failed';
 }
 
 export type TryResult =
@@ -70,6 +77,7 @@ export class ProactiveCoordinator {
     private readonly tickMs: number;
     private timer: TimerHandle | null = null;
     private running: string | null = null;
+    private readonly lastAsked = new Map<string, LastAsked>();
     private stops: (() => void)[] = [];
 
     constructor(deps: ProactiveDeps) {
@@ -104,6 +112,7 @@ export class ProactiveCoordinator {
             .map((contact) => {
                 const state = this.deps.store.get(contact.id);
                 const rules = resolveRules(config, contact);
+                const lastAsked = this.lastAsked.get(contact.id);
                 return {
                     contactId: contact.id,
                     state: state.lastInboundAt === null
@@ -114,6 +123,7 @@ export class ProactiveCoordinator {
                     sentToday: sentToday(state, rules, now),
                     maxPerDay: rules.maxPerDay,
                     followUps: state.followUps.map(({ at, topic }) => ({ at, topic })),
+                    ...(lastAsked ? { lastAsked } : {}),
                 };
             });
     }
@@ -175,8 +185,9 @@ export class ProactiveCoordinator {
         const { host, scheduler, rng, logger } = this.deps;
         if (!state.replyTo) return false;
         const startedAt = scheduler.now();
-        const finish = (change: (state: ContactState) => ContactState): void => {
+        const finish = (change: (state: ContactState) => ContactState, result?: LastAsked['result']): void => {
             this.running = null;
+            if (result && job.kind === 'initiate') this.lastAsked.set(contact.id, { at: scheduler.now(), result });
             this.update(contact.id, change);
         };
 
@@ -200,17 +211,17 @@ export class ProactiveCoordinator {
                 const answer = parseInitiateAnswer(text);
                 if (answer.send) return answer.text;
                 logger.info(`The character chose not to text ${contact.id} first (${job.reason}).`);
-                finish((s) => onDeclined(s, job, rules, scheduler.now(), rng));
+                finish((s) => onDeclined(s, job, rules, scheduler.now(), rng), 'declined');
                 return null;
             },
             sent: () => {
                 logger.info(`The character texted ${contact.id} first (${job.kind === 'initiate' ? job.reason : job.kind}).`);
-                finish((s) => onSent(s, job, rules, scheduler.now(), rng));
+                finish((s) => onSent(s, job, rules, scheduler.now(), rng), 'texted');
             },
             failed: (reason) => {
                 // Cancelled means something more important came along; try again when it's due.
                 if (reason === 'cancelled') this.running = null;
-                else finish((s) => onFailed(s, job, rules, scheduler.now(), rng));
+                else finish((s) => onFailed(s, job, rules, scheduler.now(), rng), 'failed');
             },
         });
         if (!started) this.running = null;

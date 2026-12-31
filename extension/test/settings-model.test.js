@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
     checkContacts,
     contactToForm,
+    describeProactive,
     describeStatus,
+    describeTryProblem,
     emptyContact,
     formToContact,
     formToOverrides,
@@ -53,9 +55,9 @@ describe('timing overrides', () => {
 
 describe('contacts', () => {
     it('converts between config and form, keeping fields the panel does not edit', () => {
-        const original = { id: '+447700900123', label: 'Alice', enabled: true, characterAvatar: 'A.png', overrides: { split: false } };
+        const original = { id: '+447700900123', label: 'Alice', enabled: true, characterAvatar: 'A.png', overrides: { split: false }, proactive: true };
         const form = contactToForm(original);
-        expect(form).toEqual({ ...emptyContact(), id: '+447700900123', label: 'Alice', characterAvatar: 'A.png' });
+        expect(form).toEqual({ ...emptyContact(), id: '+447700900123', label: 'Alice', characterAvatar: 'A.png', proactive: true });
         expect(formToContact({ ...form, preset: 'busy' }, original, original)).toEqual({ ...original, preset: 'busy' });
     });
 
@@ -65,6 +67,25 @@ describe('contacts', () => {
         expect(formToContact(form, undefined, latest)['chatFile']).toBe('A - 2026');
         // ...unless the character was changed, which needs a fresh chat.
         expect(formToContact({ ...form, characterAvatar: 'B.png' }, undefined, latest)['chatFile']).toBeUndefined();
+    });
+
+    it('lets a contact with a chat be given a new one', () => {
+        const original = { id: '+447700900123', characterAvatar: 'A.png', chatFile: 'old chat' };
+        const form = { ...contactToForm(original), chatFile: '' };
+        expect(formToContact(form, original, original)['chatFile']).toBeUndefined();
+    });
+
+    it('explains texting first in plain words', () => {
+        /** @type {import('../api-client.js').ProactiveStatus} */
+        const base = { contactId: 'x', state: 'ready', sentToday: 0, maxPerDay: 2, followUps: [] };
+        const time = (/** @type {number} */ at) => `t${String(at)}`;
+        expect(describeProactive(undefined, time)).toBe('');
+        expect(describeProactive({ ...base, state: 'never-messaged' }, time)).toContain('Waiting for them');
+        expect(describeProactive({ ...base, state: 'unanswered' }, time)).toContain('Paused');
+        expect(describeProactive({ ...base, followUps: [{ at: 5, topic: 'the trip' }], lastAsked: { at: 3, result: 'declined' } }, time)).toBe(
+            'Texted first 0 of 2 times today. Last asked t3: it chose not to text. Plans to ask about: the trip (t5).',
+        );
+        expect(describeTryProblem('no-page')).toContain('Background replies');
     });
 
     it('checks for missing numbers and characters', () => {

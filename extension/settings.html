@@ -46,6 +46,30 @@
             </details>
 
             <hr>
+            <h4>Texting first</h4>
+            <small>Tick "Can text first" on a contact above. Now and then the character is asked whether it would text them, and it can decide not to. It only ever texts people who have already messaged.</small>
+            <label class="checkbox_label">
+                <input type="checkbox" data-setting="followUps">
+                <span>Follow up on things they mentioned ("how did the exam go?")</span>
+            </label>
+            <label class="checkbox_label">
+                <input type="checkbox" data-setting="dailyMoments">
+                <span>Good morning and good night, some days</span>
+            </label>
+            <label class="checkbox_label">
+                <input type="checkbox" data-setting="checkIns">
+                <span>Check in when it's been quiet for a while</span>
+            </label>
+            <div class="whatschat-timing">
+                <label><span>At most this many a day, per person</span><input class="text_pole" type="number" min="1" max="10" step="1" data-setting="maxPerDay"></label>
+                <label><span>Stop after this many are ignored</span><input class="text_pole" type="number" min="1" max="5" step="1" data-setting="stopAfterUnanswered"></label>
+                <label><span>Never between</span><input class="text_pole" type="time" data-setting="quietStart"></label>
+                <label><span>and</span><input class="text_pole" type="time" data-setting="quietEnd"></label>
+                <label><span>Your time zone</span><input class="text_pole" list="whatschat-time-zones" data-setting="timeZone"></label>
+            </div>
+            <datalist id="whatschat-time-zones" data-role="time-zones"></datalist>
+
+            <hr>
             <h4>Background replies</h4>
             <label class="checkbox_label">
                 <input type="checkbox" data-setting="backgroundEnabled">
@@ -123,6 +147,15 @@
                 <select class="text_pole" data-field="characterAvatar" aria-label="Character"></select>
                 <select class="text_pole" data-field="chatFile" aria-label="Chat"></select>
                 <select class="text_pole" data-field="preset" aria-label="Texting style"></select>
+            </div>
+            <div class="flex-container">
+                <label class="checkbox_label"><input type="checkbox" data-field="proactive"><span>Can text first</span></label>
+                <input class="text_pole" data-field="timeZone" list="whatschat-time-zones" placeholder="Time zone, if not yours" aria-label="Time zone">
+                <div class="menu_button" data-action="try" title="Ask the character now whether it would text this person">Try now</div>
+            </div>
+            <div class="whatschat-status">
+                <small data-role="proactive-text"></small>
+                <div class="menu_button" data-action="clear-follow-ups" title="Forget what the character planned to ask about" hidden>Forget these</div>
             </div>
         </div>
     </template>

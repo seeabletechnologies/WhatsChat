@@ -8,7 +8,9 @@ import {
     checkContacts,
     contactToForm,
     describeBackground,
+    describeProactive,
     describeStatus,
+    describeTryProblem,
     emptyContact,
     formToContact,
     formToOverrides,
@@ -23,6 +25,8 @@ import {
  * @typedef {import('./st-bridge.js').Bridge} Bridge
  * @typedef {import('./settings-model.js').ContactForm} ContactForm
  */
+
+const PROACTIVE_CHECKBOXES = /** @type {const} */ (['followUps', 'dailyMoments', 'checkIns']);
 
 const TEMPLATE_URL = new URL('./settings.html', import.meta.url);
 
@@ -42,6 +46,8 @@ export class SettingsPanel {
         this.dirty = false;
         /** @type {string | null} */
         this.shownPairingCode = null;
+        /** @type {import('./api-client.js').ProactiveStatus[]} */
+        this.proactive = [];
     }
 
     /** @param {HTMLElement} container */
@@ -55,6 +61,13 @@ export class SettingsPanel {
 
         fillOptions(this.select('[data-setting="preset"]'), PRESETS.map((p) => [p.value, p.label]));
         this.renderTimingFields();
+        this.el('[data-role="time-zones"]').replaceChildren(
+            ...Intl.supportedValuesOf('timeZone').map((zone) => {
+                const option = document.createElement('option');
+                option.value = zone;
+                return option;
+            }),
+        );
         this.bindEvents();
     }
 
@@ -75,6 +88,8 @@ export class SettingsPanel {
         this.el('[data-role="background-text"]').textContent = background.text;
         this.el('[data-role="background-dot"]').dataset['tone'] = background.tone;
         this.el('[data-action="restart-background"]').hidden = status.background?.state !== 'error';
+        this.proactive = status.proactive ?? [];
+        this.renderProactive();
 
         const pairing = status.transport.state === 'pairing' ? (status.transport.pairingCode ?? null) : null;
         const qrBox = this.el('[data-role="qr"]');
@@ -93,6 +108,17 @@ export class SettingsPanel {
             }
         } catch (error) {
             console.warn('[WhatsChat] Could not load the QR code', error);
+        }
+    }
+
+    /** Update the line under each contact about texting first. */
+    renderProactive() {
+        for (const row of this.el('[data-role="contacts"]').querySelectorAll('.whatschat-contact')) {
+            const id = /** @type {HTMLElement} */ (row).dataset['originalId'];
+            const status = this.proactive.find((s) => s.contactId === id);
+            const text = /** @type {HTMLElement} */ (row.querySelector('[data-role="proactive-text"]'));
+            text.textContent = describeProactive(status, formatTime);
+            /** @type {HTMLElement} */ (row.querySelector('[data-action="clear-follow-ups"]')).hidden = !status?.followUps.length;
         }
     }
 
@@ -132,10 +158,20 @@ export class SettingsPanel {
         this.input('[data-setting="backgroundEnabled"]').checked = config['background']['enabled'];
         this.input('[data-setting="backgroundExecutablePath"]').value = config['background']['executablePath'];
         this.input('[data-setting="backgroundUrl"]').value = config['background']['url'];
+        const proactive = config['proactive'];
+        for (const key of PROACTIVE_CHECKBOXES) this.input(`[data-setting="${key}"]`).checked = proactive[key];
+        this.input('[data-setting="maxPerDay"]').value = String(proactive['maxPerDay']);
+        this.input('[data-setting="stopAfterUnanswered"]').value = String(proactive['stopAfterUnanswered']);
+        this.input('[data-setting="quietStart"]').value = proactive['quietStart'];
+        this.input('[data-setting="quietEnd"]').value = proactive['quietEnd'];
+        // Servers usually run on UTC, so suggest this browser's zone until one has been saved.
+        this.input('[data-setting="timeZone"]').value =
+            proactive['timeZone'] || Intl.DateTimeFormat().resolvedOptions().timeZone;
 
         const list = this.el('[data-role="contacts"]');
         list.replaceChildren();
         for (const contact of config['contacts']) this.addContactRow(contactToForm(contact));
+        this.renderProactive();
         this.setDirty(false);
         this.showErrors([]);
     }
@@ -155,6 +191,10 @@ export class SettingsPanel {
         field('enabled').checked = form.enabled;
         fillOptions(field('preset'), [['', 'Default style'], ...PRESETS.map((p) => /** @type {[string, string]} */ ([p.value, p.label.split(':')[0] ?? p.value]))]);
         field('preset').value = form.preset;
+        field('proactive').checked = form.proactive;
+        field('timeZone').value = form.timeZone;
+        onClick(row, 'try', () => this.tryTextingFirst(form.id), this.bridge);
+        onClick(row, 'clear-follow-ups', () => this.api.clearFollowUps(form.id), this.bridge);
 
         const characterSelect = field('characterAvatar');
         const chatSelect = field('chatFile');
@@ -222,6 +262,8 @@ export class SettingsPanel {
                 characterAvatar: value('characterAvatar').value,
                 chatFile: value('chatFile').value,
                 preset: value('preset').value,
+                proactive: value('proactive').checked,
+                timeZone: value('timeZone').value,
             };
         });
     }
@@ -283,6 +325,15 @@ export class SettingsPanel {
             executablePath: this.input('[data-setting="backgroundExecutablePath"]').value.trim(),
             url: this.input('[data-setting="backgroundUrl"]').value.trim(),
         };
+        config['proactive'] = {
+            ...config['proactive'],
+            ...Object.fromEntries(PROACTIVE_CHECKBOXES.map((key) => [key, this.input(`[data-setting="${key}"]`).checked])),
+            maxPerDay: Number(this.input('[data-setting="maxPerDay"]').value),
+            stopAfterUnanswered: Number(this.input('[data-setting="stopAfterUnanswered"]').value),
+            quietStart: this.input('[data-setting="quietStart"]').value,
+            quietEnd: this.input('[data-setting="quietEnd"]').value,
+            timeZone: this.input('[data-setting="timeZone"]').value.trim(),
+        };
 
         try {
             const saved = await this.api.saveConfig(config);
@@ -294,6 +345,13 @@ export class SettingsPanel {
         } catch (error) {
             this.showErrors([error instanceof Error ? error.message : String(error)]);
         }
+    }
+
+    /** @param {string} contactId "" for a contact that hasn't been saved yet */
+    async tryTextingFirst(contactId) {
+        const result = await this.api.tryTextingFirst(contactId || 'unsaved');
+        if (result.ok) this.bridge.notify('Asking the character whether it would text them\u2026', 'info');
+        else this.bridge.notify(describeTryProblem(result.reason), 'warning');
     }
 
     // ---- wiring ----
@@ -340,13 +398,7 @@ export class SettingsPanel {
      * @param {() => unknown} handler
      */
     on(action, handler) {
-        this.el(`[data-action="${action}"]`).addEventListener('click', () => {
-            Promise.resolve()
-                .then(handler)
-                .catch((/** @type {unknown} */ error) => {
-                    this.bridge.notify(error instanceof Error ? error.message : String(error), 'error');
-                });
-        });
+        onClick(/** @type {HTMLElement} */ (this.root), action, handler, this.bridge);
     }
 
     renderTimingFields() {
@@ -400,6 +452,36 @@ export class SettingsPanel {
     select(selector) {
         return /** @type {HTMLSelectElement} */ (this.el(selector));
     }
+}
+
+/**
+ * Run `handler` when the element for `action` inside `scope` is clicked, reporting any failure.
+ * @param {HTMLElement} scope
+ * @param {string} action
+ * @param {() => unknown} handler
+ * @param {Bridge} bridge
+ */
+function onClick(scope, action, handler, bridge) {
+    const target = scope.querySelector(`[data-action="${action}"]`);
+    if (!target) throw new Error(`WhatsChat panel is missing the ${action} button`);
+    target.addEventListener('click', () => {
+        Promise.resolve()
+            .then(handler)
+            .catch((/** @type {unknown} */ error) => {
+                bridge.notify(error instanceof Error ? error.message : String(error), 'error');
+            });
+    });
+}
+
+/** "Thu 16 Jul, 18:00" in this browser's time zone. @param {number} at */
+function formatTime(at) {
+    return new Date(at).toLocaleString(undefined, {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
 }
 
 /**

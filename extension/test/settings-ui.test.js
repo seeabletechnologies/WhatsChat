@@ -8,7 +8,7 @@ import { fakeBridge } from './fakes.js';
 const CONFIG = {
     version: 1,
     enabled: true,
-    contacts: [{ id: '+447700900123', label: 'Alice', enabled: true, characterAvatar: 'Seraphina.png', chatFile: 'Seraphina - WhatsApp' }],
+    contacts: [{ id: '+447700900123', label: 'Alice', enabled: true, characterAvatar: 'Seraphina.png', chatFile: 'Seraphina - WhatsApp', proactive: false }],
     realistic: { preset: 'natural', injectNote: true, note: 'You are texting.', overrides: { readDelayMs: { min: 1000, max: 2000 } } },
     inbound: { quietMs: 6000, maxWaitMs: 45000, maxMessages: 10, mediaPlaceholders: true, neutraliseMacros: true },
     cleaner: { actions: 'remove', stripMarkdown: true, dropUnfinishedSentence: false, maxChars: 2000 },
@@ -17,6 +17,10 @@ const CONFIG = {
     sillytavern: { restorePreviousChat: true },
     whatsapp: { markOnlineOnConnect: false },
     background: { enabled: false, executablePath: '', url: '', idleReloadMs: 300000 },
+    proactive: {
+        checkIns: true, dailyMoments: true, followUps: true, maxPerDay: 2, minGapMs: 10800000, stopAfterUnanswered: 2,
+        quietStart: '22:00', quietEnd: '08:00', checkInAfterMs: { min: 28800000, max: 86400000 }, dailyChance: 0.6, timeZone: '',
+    },
 };
 
 /** @type {SettingsPanel} */
@@ -35,6 +39,8 @@ beforeEach(async () => {
         saveConfig: vi.fn((/** @type {any} */ config) => Promise.resolve(config)),
         saveLogin: vi.fn((/** @type {string} */ username) => Promise.resolve({ username, passwordSet: true })),
         restartBackground: vi.fn(() => Promise.resolve({})),
+        tryTextingFirst: vi.fn(() => Promise.resolve({ ok: true })),
+        clearFollowUps: vi.fn(() => Promise.resolve({})),
         connect: vi.fn(() => Promise.resolve({})),
         disconnect: vi.fn(() => Promise.resolve({})),
         logout: vi.fn(() => Promise.resolve({})),
@@ -94,7 +100,7 @@ describe('SettingsPanel', () => {
         const saved = api.saveConfig.mock.calls[0][0];
         expect(saved.contacts).toEqual([
             CONFIG.contacts[0],
-            { id: '+44 7700 900456', label: '', enabled: true, characterAvatar: 'Sensei.png' },
+            { id: '+44 7700 900456', label: '', enabled: true, characterAvatar: 'Sensei.png', proactive: false },
         ]);
         expect(saved.realistic).toMatchObject({ preset: 'busy', overrides: { readDelayMs: { min: 1000, max: 2000 }, typingCharsPerSec: 6 } });
         expect(saved.cleaner).toEqual(CONFIG.cleaner);
@@ -196,6 +202,43 @@ describe('SettingsPanel', () => {
         expect($('[data-role="login-password"]').value).toBe('');
         // Typing a login doesn't mark the settings form unsaved.
         expect($('[data-action="save"]').classList.contains('whatschat-unsaved')).toBe(false);
+    });
+
+    it('saves who may text first, the limits, and this browser\u2019s time zone', async () => {
+        const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        expect($('[data-setting="timeZone"]').value).toBe(here);
+        $('[data-field="proactive"]').checked = true;
+        type($('[data-field="timeZone"]'), 'America/New_York');
+        $('[data-setting="dailyMoments"]').checked = false;
+        type($('[data-setting="maxPerDay"]'), '1');
+        type($('[data-setting="quietStart"]'), '23:30');
+        $('[data-action="save"]').click();
+        await flush();
+        const saved = api.saveConfig.mock.calls[0][0];
+        expect(saved.contacts[0]).toMatchObject({ proactive: true, timeZone: 'America/New_York' });
+        expect(saved.proactive).toEqual({
+            ...CONFIG.proactive, dailyMoments: false, maxPerDay: 1, quietStart: '23:30', timeZone: here,
+        });
+    });
+
+    it('shows what is planned under each contact, and can forget it or try now', async () => {
+        /** @type {import('../api-client.js').BridgeStatus} */
+        const status = {
+            enabled: true, transportKind: 'whatsapp', transport: { state: 'connected' }, pendingBatches: 0, queuedTasks: 0,
+            proactive: [{ contactId: '+447700900123', state: 'ready', sentToday: 1, maxPerDay: 2, followUps: [{ at: 0, topic: 'how the exam went' }] }],
+        };
+        expect($('[data-role="proactive-text"]').textContent).toBe('');
+        await panel.showStatus(status);
+        expect($('[data-role="proactive-text"]').textContent).toMatch(/Texted first 1 of 2 times today\. Plans to ask about: how the exam went \(/);
+        // Still there after the form is filled in again.
+        panel.showConfig(structuredClone(CONFIG));
+        expect($('[data-role="proactive-text"]').textContent).toContain('how the exam went');
+
+        $('[data-action="clear-follow-ups"]').click();
+        $('[data-action="try"]').click();
+        await flush();
+        expect(api.clearFollowUps).toHaveBeenCalledWith('+447700900123');
+        expect(api.tryTextingFirst).toHaveBeenCalledWith('+447700900123');
     });
 
     it('asks before logging out', async () => {

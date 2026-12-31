@@ -29,6 +29,7 @@ export const API_BASE = '/api/plugins/whatschat';
  * @property {number} sentToday
  * @property {number} maxPerDay
  * @property {{ at: number, topic: string }[]} followUps
+ * @property {{ at: number, result: 'texted' | 'declined' | 'failed' }} [lastAsked]
  */
 
 /**
