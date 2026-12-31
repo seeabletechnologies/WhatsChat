@@ -100,6 +100,11 @@ export class SseHub {
         return this.roles.get(clientId);
     }
 
+    /** How many clients with this role are connected right now. */
+    count(role: ClientRole): number {
+        return [...this.clients.keys()].filter((id) => this.roles.get(id) === role).length;
+    }
+
     get size(): number {
         return this.clients.size;
     }

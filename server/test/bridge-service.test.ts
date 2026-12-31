@@ -95,6 +95,8 @@ describe('BridgeService inbound', () => {
                 note: null,
                 messageCount: 2,
                 receivedAt: 1_000_000,
+                kind: 'reply',
+                prompt: null,
             },
         ]);
         expect(service.pendingOffer()?.id).toBe('batch-1');

@@ -2,6 +2,18 @@ import type { InboundMessage, ReplyAddress } from '../transport/types.js';
 import type { Logger } from '../util/logger.js';
 import type { Scheduler, TimerHandle } from './scheduler.js';
 
+/** Something to ask the character that no message prompted. Its owner reads the answer. */
+export interface BatchJob {
+    readonly kind: 'initiate' | 'reflect';
+    readonly prompt: string;
+    /** The character's answer. Returns the text to send, or null if nothing should be sent. */
+    answered(text: string): string | null;
+    /** The text was accepted for sending. */
+    sent(): void;
+    /** The job ended without an answer, or its text couldn't be sent. */
+    failed(reason: DropReason): void;
+}
+
 export interface InboundBatch {
     readonly id: string;
     readonly contactId: string;
@@ -10,6 +22,8 @@ export interface InboundBatch {
     readonly messages: InboundMessage[];
     /** When the debouncer closed the first group of messages in this batch. */
     readonly readyAt: number;
+    /** Set when there are no messages to answer. See enqueueJob. */
+    readonly job?: BatchJob;
 }
 
 export interface DispatcherOptions {
@@ -43,11 +57,17 @@ interface Active {
 /** A batch whose claim is lost this many times (tab closed, lease expired) is dropped. */
 const MAX_CLAIMS = 2;
 
+/** How long a job waits to be claimed: enough for the hidden page to reload and reconnect. */
+const JOB_OFFER_MS = 3 * 60_000;
+
 /**
  * Hands inbound batches to SillyTavern one at a time, because SillyTavern has a single active
  * chat. The first browser tab to claim the offered batch gets it; the claim is a lease that
  * the tab renews while it works. Messages from a contact whose batch hasn't been claimed yet
  * are merged into it, so the character answers everything at once.
+ *
+ * Jobs (asking the character whether it would text first) only run when nothing else is going
+ * on, and an unclaimed one gives way to a real message.
  */
 export class BatchDispatcher {
     private readonly queue: InboundBatch[] = [];
@@ -65,6 +85,7 @@ export class BatchDispatcher {
     enqueue(contactId: string, messages: readonly InboundMessage[]): InboundBatch | null {
         const last = messages.at(-1);
         if (this.disposed || !last) return null;
+        if (this.active?.batch.job && this.active.clientId === null) this.dropActive('cancelled');
 
         if (this.active?.batch.contactId === contactId && this.active.clientId === null) {
             this.merge(this.active.batch, messages);
@@ -87,6 +108,20 @@ export class BatchDispatcher {
         this.queue.push(batch);
         this.offerNext();
         return batch;
+    }
+
+    /** Offer a job, if nothing is waiting or being worked on. Returns whether it was started. */
+    enqueueJob(contactId: string, replyTo: ReplyAddress, job: BatchJob): boolean {
+        if (this.disposed || this.active || this.queue.length > 0) return false;
+        const batch: InboundBatch = { id: this.newId(), contactId, replyTo, messages: [], readyAt: this.scheduler.now(), job };
+        const active: Active = { batch, clientId: null, leaseTimer: null, claims: 0 };
+        this.active = active;
+        active.leaseTimer = this.scheduler.setTimeout(() => {
+            active.leaseTimer = null;
+            if (this.active === active) this.dropActive('stale');
+        }, JOB_OFFER_MS);
+        this.emitOffer(batch);
+        return true;
     }
 
     /** Claim the offered batch, or renew a claim this client already holds. */
@@ -127,6 +162,11 @@ export class BatchDispatcher {
             this.offerNext();
         }
         return this.active?.clientId === null ? this.active.batch : undefined;
+    }
+
+    /** The batch this client is working on, if `batchId` is it. */
+    claimed(batchId: string, clientId: string): InboundBatch | undefined {
+        return this.active?.batch.id === batchId && this.active.clientId === clientId ? this.active.batch : undefined;
     }
 
     claimant(batchId: string): string | null {
@@ -207,6 +247,10 @@ export class BatchDispatcher {
         if (active.leaseTimer) this.scheduler.clearTimeout(active.leaseTimer);
         active.leaseTimer = null;
         active.clientId = null;
+        if (active.batch.job) {
+            this.dropActive(reason);
+            return;
+        }
         if (active.claims >= MAX_CLAIMS) {
             this.logger.warn(`Giving up on batch ${active.batch.id} for ${active.batch.contactId}: ${reason}`);
             this.clearActive();
@@ -215,6 +259,14 @@ export class BatchDispatcher {
             return;
         }
         this.emitOffer(active.batch);
+    }
+
+    private dropActive(reason: DropReason): void {
+        const batch = this.active?.batch;
+        if (!batch) return;
+        this.clearActive();
+        this.events.drop(batch, reason);
+        this.offerNext();
     }
 
     private clearActive(): void {

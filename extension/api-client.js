@@ -17,6 +17,18 @@ export const API_BASE = '/api/plugins/whatschat';
  * @property {string | null} note
  * @property {number} messageCount
  * @property {number} receivedAt
+ * @property {'reply' | 'initiate' | 'reflect'} kind "reply" answers messages. The others ask the
+ *   character `prompt` quietly and post the answer back.
+ * @property {string | null} prompt
+ */
+
+/**
+ * @typedef {object} ProactiveStatus
+ * @property {string} contactId
+ * @property {'ready' | 'never-messaged' | 'unanswered'} state
+ * @property {number} sentToday
+ * @property {number} maxPerDay
+ * @property {{ at: number, topic: string }[]} followUps
  */
 
 /**
@@ -48,6 +60,7 @@ export const API_BASE = '/api/plugins/whatschat';
  * @property {number} pendingBatches
  * @property {number} queuedTasks
  * @property {BackgroundStatus} [background]
+ * @property {ProactiveStatus[]} [proactive]
  */
 
 /**
@@ -197,6 +210,35 @@ export class ApiClient {
             { clientId: this.clientId, reason: reason.slice(0, 2_000), ...(chatFile ? { chatFile } : {}) },
             [409],
         );
+    }
+
+    /**
+     * The character's answer to a quiet question. The server says whether to send it.
+     * @param {string} batchId
+     * @param {string} text
+     * @returns {Promise<{ ok: true, send: true, text: string } | { ok: true, send: false } | { ok: false, reason: string }>}
+     */
+    answer(batchId, text) {
+        return this.request(
+            'POST',
+            `/batches/${encodeURIComponent(batchId)}/answer`,
+            { clientId: this.clientId, text },
+            [409],
+        );
+    }
+
+    /**
+     * Ask the character now whether it would text this contact.
+     * @param {string} contactId
+     * @returns {Promise<{ ok: true } | { ok: false, reason: string }>}
+     */
+    tryTextingFirst(contactId) {
+        return this.request('POST', `/proactive/${encodeURIComponent(contactId)}/try`, undefined, [409]);
+    }
+
+    /** @param {string} contactId */
+    clearFollowUps(contactId) {
+        return this.request('DELETE', `/proactive/${encodeURIComponent(contactId)}/follow-ups`);
     }
 
     /** Tell the hidden background copy that SillyTavern's data changed, so it reloads. */

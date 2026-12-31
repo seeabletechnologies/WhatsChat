@@ -6,7 +6,7 @@
  *
  * getContext() is used wherever it offers what we need. sendMessageAsUser, doNewChat and the
  * busy flags aren't part of getContext(), so they're imported from /script.js (PLAN.md,
- * decision 2). Verified against SillyTavern 1.19.0.
+ * decision 2). Verified against SillyTavern 1.19.0 and 1.20.2.
  */
 
 const SCRIPT_URL = '/script.js';
@@ -36,6 +36,9 @@ const SYSTEM_ROLE = 0;
  * @property {(note: string) => void} setNote Inject the realistic-text note into bridge generations only.
  * @property {() => void} clearNote
  * @property {() => Promise<string>} generateReply Generate the character's reply and return its text.
+ * @property {(prompt: string) => Promise<string>} askQuietly Ask the character something with the
+ *   whole chat in view, without adding the question or the answer to the chat.
+ * @property {(text: string) => Promise<void>} addCharacterMessage Add a message from the character.
  * @property {(previous: ActiveChat | null) => Promise<void>} restoreChat
  * @property {() => string} userName
  * @property {(message: string, level?: NoticeLevel) => void} notify
@@ -226,6 +229,22 @@ export function createBridge(deps = {}) {
                 throw new Error('SillyTavern did not produce a reply. Check that an API is connected.');
             }
             return last.mes;
+        },
+
+        async askQuietly(prompt) {
+            const answer = await getContext().generateQuietPrompt({ quietPrompt: prompt });
+            if (typeof answer !== 'string' || answer.trim() === '') {
+                throw new Error('SillyTavern did not produce an answer. Check that an API is connected.');
+            }
+            return answer;
+        },
+
+        async addCharacterMessage(text) {
+            const ctx = getContext();
+            // Marks the chat as used, as SillyTavern does for any message that isn't the greeting.
+            ctx.chatMetadata['tainted'] = true;
+            await ctx.saveReply({ type: 'normal', getMessage: text });
+            await getContext().saveChat();
         },
 
         async restoreChat(previous) {

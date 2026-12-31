@@ -3,6 +3,9 @@
  * Turns offered batches into SillyTavern replies, one at a time (SillyTavern has a single
  * active chat): claim → wait until idle → open the mapped chat → add the user message →
  * inject the note → generate → post the reply → restore the previous chat.
+ *
+ * Some batches carry no message but a question for the character, such as whether it would text
+ * first. Those are asked quietly; only an answer the server accepts goes into the chat.
  */
 
 /**
@@ -14,7 +17,7 @@
 export class BatchProcessor {
     /**
      * @param {{
-     *   api: Pick<ApiClient, 'claim' | 'reply' | 'fail'>,
+     *   api: Pick<ApiClient, 'claim' | 'reply' | 'fail' | 'answer'>,
      *   bridge: Bridge,
      *   settings: () => { restorePreviousChat: boolean },
      *   beforeClaim?: (batch: BatchView) => boolean | Promise<boolean>,
@@ -120,14 +123,8 @@ export class BatchProcessor {
             });
             chatFile = opened.chatFile;
             if (this.rereadChat) await this.bridge.reloadOpenChat();
-            await this.bridge.addUserMessage(batch.text);
-            if (batch.note) this.bridge.setNote(batch.note);
-            let text;
-            try {
-                text = await this.bridge.generateReply();
-            } finally {
-                this.bridge.clearNote();
-            }
+            const text = batch.prompt === null ? await this.writeReply(batch) : await this.askCharacter(batch.id, batch.prompt);
+            if (text === null) return;
             const result = await this.api.reply(batch.id, {
                 text,
                 chatFile: opened.chatFile,
@@ -139,7 +136,8 @@ export class BatchProcessor {
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.bridge.notify(`Couldn't reply to ${who}: ${message}`, 'error');
+            if (batch.prompt === null) this.bridge.notify(`Couldn't reply to ${who}: ${message}`, 'error');
+            else console.warn(`[WhatsChat] Couldn't ask whether to text ${who} first: ${message}`);
             await this.api.fail(batch.id, message, chatFile).catch(() => undefined);
         } finally {
             this.clearIntervalImpl(renew);
@@ -151,6 +149,32 @@ export class BatchProcessor {
                 }
             }
         }
+    }
+
+    /**
+     * Add the contact's messages and have the character answer them.
+     * @param {BatchView} batch
+     */
+    async writeReply(batch) {
+        await this.bridge.addUserMessage(batch.text);
+        if (batch.note) this.bridge.setNote(batch.note);
+        try {
+            return await this.bridge.generateReply();
+        } finally {
+            this.bridge.clearNote();
+        }
+    }
+
+    /**
+     * Ask the character quietly. Returns the message to send, now in the chat, or null for none.
+     * @param {string} batchId
+     * @param {string} prompt
+     */
+    async askCharacter(batchId, prompt) {
+        const answer = await this.api.answer(batchId, await this.bridge.askQuietly(prompt));
+        if (!answer.ok || !answer.send) return null;
+        await this.bridge.addCharacterMessage(answer.text);
+        return answer.text;
     }
 }
 

@@ -56,6 +56,11 @@ declare global {
         openCharacterChat(fileName: string): Promise<void>;
         openGroupChat(groupId: string, chatId?: string): Promise<void>;
         saveChat(): Promise<void>;
+        chatMetadata: Record<string, unknown>;
+        /** Generate with the full chat in the prompt, without touching the chat. */
+        generateQuietPrompt(options: { quietPrompt: string }): Promise<string | undefined>;
+        /** Add a generated message to the chat (does not save it). */
+        saveReply(options: { type: string; getMessage: string }): Promise<unknown>;
         /** Re-read one character card from disk into `characters`. */
         getOneCharacter(avatar: string): Promise<void>;
         reloadCurrentChat(): Promise<void>;

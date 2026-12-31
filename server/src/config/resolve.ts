@@ -1,3 +1,5 @@
+import type { Rules } from '../core/proactive-planner.js';
+import { parseClock, serverTimeZone } from '../core/zoned-time.js';
 import { PRESETS } from './presets.js';
 import type { Config, ContactConfig, Pacing, PresetName } from './schema.js';
 
@@ -32,6 +34,17 @@ export function resolveNote(config: Config, contact: ContactConfig | undefined):
     if (effectivePreset(config, contact) === 'off') return null;
     const note = config.realistic.note.trim();
     return note === '' ? null : note;
+}
+
+/** Limits on the character texting this contact first, in the contact's own time zone. */
+export function resolveRules(config: Config, contact: ContactConfig): Rules {
+    const { quietStart, quietEnd, timeZone, ...limits } = config.proactive;
+    return {
+        ...limits,
+        quietStart: parseClock(quietStart) ?? 0,
+        quietEnd: parseClock(quietEnd) ?? 0,
+        timeZone: contact.timeZone || timeZone || serverTimeZone(),
+    };
 }
 
 /** Drop keys whose value is undefined, so spreading can't overwrite a preset value with undefined. */

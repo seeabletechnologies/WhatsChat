@@ -3,12 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { BatchProcessor } from '../batch-processor.js';
 import { batch, fakeBridge } from './fakes.js';
 
-/** @param {Partial<{ claim: any, reply: any, fail: any }>} [overrides] */
+/** @param {Partial<{ claim: any, reply: any, fail: any, answer: any }>} [overrides] */
 function fakeApi(overrides = {}) {
     return {
         claim: vi.fn((/** @type {string} */ id) => Promise.resolve({ ok: true, batch: batch({ id }) })),
         reply: vi.fn(() => Promise.resolve({ ok: true, bubbles: 1 })),
         fail: vi.fn(() => Promise.resolve({ ok: true })),
+        answer: vi.fn((/** @type {string} */ _id, /** @type {string} */ text) => Promise.resolve({ ok: true, send: true, text })),
         ...overrides,
     };
 }
@@ -166,6 +167,50 @@ describe('BatchProcessor', () => {
         await p.whenIdle();
         expect(log.slice(0, 3)).toEqual(['waitUntilIdle', 'openChat Seraphina.png Seraphina - WhatsApp', 'reloadOpenChat']);
         expect(afterBatch).toHaveBeenCalledOnce();
+    });
+
+    /** @param {any} [answer] */
+    const jobApi = (answer) =>
+        fakeApi({
+            claim: vi.fn(() => Promise.resolve({ ok: true, batch: batch({ kind: 'initiate', prompt: 'Would you text?', text: '', note: null }) })),
+            ...(answer ? { answer: vi.fn(() => Promise.resolve(answer)) } : {}),
+        });
+
+    it('asks a question quietly, and only puts the accepted answer in the chat', async () => {
+        const api = jobApi({ ok: true, send: true, text: 'accepted text' });
+        const { bridge, log } = fakeBridge();
+        const p = processor(api, bridge);
+        p.offer(batch());
+        await p.whenIdle();
+        expect(api.answer).toHaveBeenCalledWith('batch-1', 'hey, how did it go?');
+        expect(log).toEqual([
+            'waitUntilIdle',
+            'openChat Seraphina.png Seraphina - WhatsApp',
+            'askQuietly Would you text?',
+            'addCharacterMessage accepted text',
+            'restoreChat Other - chat',
+        ]);
+        expect(api.reply).toHaveBeenCalledWith('batch-1', expect.objectContaining({ text: 'accepted text' }));
+    });
+
+    it('leaves the chat alone when nothing should be sent, or asking fails', async () => {
+        const declined = jobApi({ ok: true, send: false });
+        const first = fakeBridge();
+        const p = processor(declined, first.bridge);
+        p.offer(batch());
+        await p.whenIdle();
+        expect(first.log.some((l) => l.startsWith('add'))).toBe(false);
+        expect(declined.reply).not.toHaveBeenCalled();
+        expect(declined.fail).not.toHaveBeenCalled();
+
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const failing = jobApi();
+        const second = fakeBridge({ askQuietly: vi.fn(() => Promise.reject(new Error('No API'))) });
+        const q = processor(failing, second.bridge);
+        q.offer(batch());
+        await q.whenIdle();
+        expect(failing.fail).toHaveBeenCalledWith('batch-1', 'No API', 'Seraphina - WhatsApp');
+        expect(second.bridge.notify).not.toHaveBeenCalled();
     });
 
     it('renews its claim while working and stops afterwards', async () => {

@@ -39,6 +39,14 @@ export function fakeBridge(overrides = {}) {
             log.push('generateReply');
             return Promise.resolve('Seraphina: hello!');
         }),
+        askQuietly: vi.fn((prompt) => {
+            log.push(`askQuietly ${prompt}`);
+            return Promise.resolve('hey, how did it go?');
+        }),
+        addCharacterMessage: vi.fn((text) => {
+            log.push(`addCharacterMessage ${text}`);
+            return Promise.resolve();
+        }),
         restoreChat: vi.fn((previous) => {
             log.push(`restoreChat ${previous ? String(previous.chatFile) : 'none'}`);
             return Promise.resolve();
@@ -78,6 +86,8 @@ export function batch(overrides = {}) {
         note: 'You are texting.',
         messageCount: 2,
         receivedAt: 0,
+        kind: 'reply',
+        prompt: null,
         ...overrides,
     };
 }

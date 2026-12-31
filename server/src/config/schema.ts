@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { normaliseContactId } from '../core/contact-id.js';
+import { isValidTimeZone, parseClock } from '../core/zoned-time.js';
 
 export const PRESET_NAMES = ['off', 'quick', 'natural', 'busy'] as const;
 export const presetNameSchema = z.enum(PRESET_NAMES);
@@ -9,7 +10,8 @@ export const DEFAULT_NOTE =
     "You're texting {{user}} on WhatsApp. Reply like a real person texting: short, casual, " +
     'no actions or narration, no markdown. Separate messages with a blank line.';
 
-const MAX_DELAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_DELAY_MS = 24 * HOUR_MS;
 const ms = z.number().int().min(0).max(MAX_DELAY_MS);
 
 const msRangeSchema = z
@@ -49,6 +51,12 @@ export const contactIdSchema = z.string().transform((raw, ctx) => {
     return id;
 });
 
+const timeZoneSchema = z
+    .string()
+    .trim()
+    .refine((zone) => zone === '' || isValidTimeZone(zone), { error: 'not a known time zone (e.g. Europe/London)' });
+const clockSchema = z.string().refine((text) => parseClock(text) !== null, { error: 'not a time (e.g. 22:00)' });
+
 export const contactSchema = z.object({
     id: contactIdSchema,
     label: z.string().max(80).default(''),
@@ -59,6 +67,10 @@ export const contactSchema = z.object({
     chatFile: z.string().min(1).optional(),
     preset: presetNameSchema.optional(),
     overrides: pacingOverridesSchema.optional(),
+    /** Whether the character may text this contact first (never before they've messaged). */
+    proactive: z.boolean().default(false),
+    /** The contact's time zone, if it differs from the general one. */
+    timeZone: timeZoneSchema.optional(),
 });
 export type ContactConfig = z.infer<typeof contactSchema>;
 
@@ -122,6 +134,25 @@ export const configSchema = z
                 url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]).default(''),
                 /** Reload the hidden page before a reply if it has been idle this long, to pick up changes. */
                 idleReloadMs: z.number().int().min(0).max(24 * 3_600_000).default(5 * 60_000),
+            })
+            .prefault({}),
+        /** Limits on characters texting first. Switched on per contact. */
+        proactive: z
+            .object({
+                checkIns: z.boolean().default(true),
+                dailyMoments: z.boolean().default(true),
+                followUps: z.boolean().default(true),
+                maxPerDay: z.number().int().min(1).max(10).default(2),
+                minGapMs: z.number().int().min(HOUR_MS).max(MAX_DELAY_MS).default(3 * HOUR_MS),
+                stopAfterUnanswered: z.number().int().min(1).max(5).default(2),
+                quietStart: clockSchema.default('22:00'),
+                quietEnd: clockSchema.default('08:00'),
+                /** How long a contact is quiet before a check-in is considered. */
+                checkInAfterMs: msRangeSchema.default({ min: 8 * HOUR_MS, max: 24 * HOUR_MS }),
+                /** Chance that a given good morning or good night is considered at all. */
+                dailyChance: z.number().min(0).max(1).default(0.6),
+                /** Blank = the server's time zone. */
+                timeZone: timeZoneSchema.default(''),
             })
             .prefault({}),
         whatsapp: z

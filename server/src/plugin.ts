@@ -9,9 +9,11 @@ import type { Launcher } from './background/session.js';
 import type { Config } from './config/schema.js';
 import { ConfigStore } from './config/store.js';
 import { BridgeService } from './core/bridge-service.js';
+import { ProactiveCoordinator } from './core/proactive.js';
+import { FileProactiveStore } from './core/proactive-store.js';
 import { createRng, randomSeed } from './core/random.js';
 import { type Scheduler, systemScheduler } from './core/scheduler.js';
-import { forwardEvents, registerRoutes, type RouteDeps } from './http/routes.js';
+import { forwardEvents, fullStatus, registerRoutes, type RouteDeps } from './http/routes.js';
 import { SseHub } from './http/sse.js';
 import type { MessagingTransport } from './transport/types.js';
 import type { Logger } from './util/logger.js';
@@ -37,11 +39,14 @@ export interface PluginOptions {
     heartbeatMs?: number;
     /** How long a tab may be disconnected before its claimed batch is offered again. */
     clientGraceMs?: number;
+    /** How often to look for a character that might text first. */
+    proactiveTickMs?: number;
 }
 
 export interface PluginHandle {
     readonly service: BridgeService;
     readonly background: BackgroundBrowser;
+    readonly proactive: ProactiveCoordinator;
     close(): Promise<void>;
 }
 
@@ -61,6 +66,7 @@ export async function createPlugin(router: Router, options: PluginOptions): Prom
     // Routes first, so a failure further down still leaves the status endpoint mounted.
     let service: BridgeService | null = null;
     let background: BackgroundBrowser | null = null;
+    let proactive: ProactiveCoordinator | null = null;
     const deps: RouteDeps = {
         get service(): BridgeService {
             if (!service) throw new Error('WhatsChat is still starting');
@@ -77,11 +83,18 @@ export async function createPlugin(router: Router, options: PluginOptions): Prom
             describeLogin: () => login.describe(),
             setLogin: (username, password) => login.set(username, password),
         },
+        proactive: {
+            status: () => proactive?.status() ?? [],
+            tryNow: (contactId) => proactive?.tryNow(contactId) ?? { ok: false, reason: 'busy' },
+            clearFollowUps: (contactId) => proactive?.clearFollowUps(contactId),
+        },
     };
     registerRoutes(router, deps);
 
     await store.load();
     await login.load();
+    const proactiveStore = new FileProactiveStore(path.join(options.dataDir, 'proactive.json'), logger);
+    await proactiveStore.load();
     const transport = options.createTransport({
         sessionDir: path.join(options.dataDir, 'auth'),
         store,
@@ -118,7 +131,24 @@ export async function createPlugin(router: Router, options: PluginOptions): Prom
     };
     options.serverEvents?.on('server-started', onServerStarted);
 
+    const textFirst = new ProactiveCoordinator({
+        host: service,
+        config: store,
+        store: proactiveStore,
+        scheduler,
+        rng: createRng(randomSeed()),
+        logger,
+        newId: randomUUID,
+        hasPage: () => hub.count(hidden.handlesReplies() ? 'worker' : 'tab') > 0,
+        onChange: () => {
+            hub.broadcast('status', fullStatus(deps));
+        },
+        ...(options.proactiveTickMs === undefined ? {} : { tickMs: options.proactiveTickMs }),
+    });
+    proactive = textFirst;
+
     service.start();
+    textFirst.start();
     void hidden.restart();
 
     let closing: Promise<void> | null = null;
@@ -126,15 +156,18 @@ export async function createPlugin(router: Router, options: PluginOptions): Prom
     return {
         service: running,
         background: hidden,
+        proactive: textFirst,
         close: () => {
             closing ??= (async () => {
                 options.serverEvents?.off('server-started', onServerStarted);
                 offConfig();
                 offBackground();
                 forwarding.stop();
+                textFirst.close();
                 hub.closeAll();
                 await hidden.stop();
                 await running.close();
+                await proactiveStore.flush();
             })();
             return closing;
         },

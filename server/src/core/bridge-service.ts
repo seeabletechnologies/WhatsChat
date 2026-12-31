@@ -3,7 +3,7 @@ import type { Config, ContactConfig, Pacing } from '../config/schema.js';
 import type { SaveResult } from '../config/store.js';
 import type { InboundMessage, MessagingTransport, ReplyAddress, TransportStatus } from '../transport/types.js';
 import type { Logger } from '../util/logger.js';
-import { BatchDispatcher, type DropReason, type InboundBatch } from './batch-dispatcher.js';
+import { BatchDispatcher, type BatchJob, type DropReason, type InboundBatch } from './batch-dispatcher.js';
 import { splitBubbles } from './bubble-splitter.js';
 import { ContactQueue, type TimedTask } from './contact-queue.js';
 import { findContact, routeInbound } from './contact-router.js';
@@ -47,6 +47,12 @@ export interface BatchView {
     readonly note: string | null;
     readonly messageCount: number;
     readonly receivedAt: number;
+    /**
+     * "reply": answer the contact's messages. "initiate" and "reflect": no message arrived; ask
+     * the character `prompt` without adding it to the chat, and post the answer back.
+     */
+    readonly kind: 'reply' | BatchJob['kind'];
+    readonly prompt: string | null;
 }
 
 export interface BridgeStatus {
@@ -62,7 +68,9 @@ export type BridgeEvent =
     | { readonly type: 'batch'; readonly batch: BatchView }
     | { readonly type: 'batch-dropped'; readonly batchId: string; readonly contactId: string; readonly reason: DropReason }
     /** SillyTavern wrote to this chat on WhatsApp's behalf; other tabs showing it should reload it. */
-    | { readonly type: 'chat-updated'; readonly characterAvatar: string; readonly chatFile: string };
+    | { readonly type: 'chat-updated'; readonly characterAvatar: string; readonly chatFile: string }
+    /** An allowlisted contact messaged, or the character answered them. */
+    | { readonly type: 'activity'; readonly direction: 'in' | 'out'; readonly contactId: string; readonly replyTo: ReplyAddress };
 
 export interface ReplyInput {
     readonly text: string;
@@ -80,11 +88,23 @@ export type ReplyResponse =
     | { readonly ok: true; readonly bubbles: number }
     | { readonly ok: false; readonly reason: 'not-claimed' | 'contact-removed' | 'empty-reply' };
 
+/** What to do with the character's answer to a job: say `text`, or nothing. */
+export type AnswerResponse =
+    | { readonly ok: true; readonly send: true; readonly text: string }
+    | { readonly ok: true; readonly send: false }
+    | { readonly ok: false; readonly reason: 'not-claimed' };
+
 export type FailResponse = { readonly ok: true } | { readonly ok: false; readonly reason: 'not-claimed' };
 
 interface BatchRecord {
     readonly typingFrom: number;
     readonly pacing: Pacing;
+}
+
+/** A job's text once its owner has accepted it, so nothing else can be sent in its name. */
+interface AcceptedAnswer {
+    readonly batchId: string;
+    readonly text: string;
 }
 
 const PAUSED_TAG = 'typing-paused';
@@ -107,6 +127,7 @@ export class BridgeService {
     private readonly dispatcher: BatchDispatcher;
     private readonly queue: ContactQueue;
     private readonly records = new Map<string, BatchRecord>();
+    private accepted: AcceptedAnswer | null = null;
     private readonly listeners = new Set<(event: BridgeEvent) => void>();
     private readonly ignoredLogged = new Set<string>();
     private readonly unsubscribers: (() => void)[] = [];
@@ -201,12 +222,45 @@ export class BridgeService {
             this.dispatcher.release(batchId, clientId, 'failed');
             return { ok: false, reason: 'contact-removed' };
         }
-        if (result.first) this.planReadAndTyping(result.batch, contact, config);
+        if (result.first && !result.batch.job) this.planReadAndTyping(result.batch, contact, config);
         return { ok: true, batch: view };
     }
 
+    /**
+     * Ask the character something no message prompted. Only runs when nothing else is going on;
+     * returns whether it started.
+     */
+    startJob(contactId: string, replyTo: ReplyAddress, job: BatchJob): boolean {
+        if (this.closed || this.transport.getStatus().state !== 'connected') return false;
+        const started = this.dispatcher.enqueueJob(contactId, replyTo, job);
+        if (started) this.emitStatus();
+        return started;
+    }
+
+    /** The character's answer to a job. If there's something to send, the claim stays open for reply(). */
+    answer(batchId: string, clientId: string, text: string): AnswerResponse {
+        const job = this.dispatcher.claimed(batchId, clientId)?.job;
+        if (!job) return { ok: false, reason: 'not-claimed' };
+        const toSend = job.answered(text);
+        if (toSend !== null && cleanReply(toSend, { ...this.config.get().cleaner, names: [] }) !== '') {
+            this.accepted = { batchId, text: toSend };
+            return { ok: true, send: true, text: toSend };
+        }
+        // Nothing but narration: don't put it in the chat as if it had been sent.
+        if (toSend !== null) job.failed('failed');
+        this.dispatcher.release(batchId, clientId, 'done');
+        this.emitStatus();
+        return { ok: true, send: false };
+    }
+
     reply(batchId: string, clientId: string, input: ReplyInput): ReplyResponse {
-        if (this.dispatcher.claimant(batchId) !== clientId) return { ok: false, reason: 'not-claimed' };
+        const claimed = this.dispatcher.claimed(batchId, clientId);
+        if (!claimed) return { ok: false, reason: 'not-claimed' };
+        const job = claimed.job;
+        const accepted = this.accepted?.batchId === batchId ? this.accepted.text : null;
+        // A job may only send the text its owner accepted in answer().
+        if (job && accepted === null) return { ok: false, reason: 'not-claimed' };
+        this.accepted = null;
         const config = this.config.get();
         const released = this.dispatcher.release(batchId, clientId, 'done');
         if (!released.ok) return { ok: false, reason: 'not-claimed' };
@@ -217,6 +271,7 @@ export class BridgeService {
         const contact = findContact(config, batch.contactId);
         if (!contact?.enabled) {
             this.stopTyping(batch);
+            job?.failed('cancelled');
             return { ok: false, reason: 'contact-removed' };
         }
         if (input.chatFile && !contact.chatFile) this.rememberChatFile(contact.id, input.chatFile);
@@ -224,12 +279,13 @@ export class BridgeService {
         if (chatFile) this.emit({ type: 'chat-updated', characterAvatar: contact.characterAvatar, chatFile });
 
         const names = [input.characterName, input.userName].filter((n): n is string => typeof n === 'string');
-        const cleaned = cleanReply(input.text, { ...config.cleaner, names });
+        const cleaned = cleanReply(accepted ?? input.text, { ...config.cleaner, names });
         const pacing = record?.pacing ?? resolvePacing(config, contact);
         const bubbles = cleaned === '' ? [] : pacing.split ? splitBubbles(cleaned, config.splitter) : [cleaned];
         if (bubbles.length === 0) {
             this.logger.warn(`The reply for ${contact.id} was empty after cleaning; nothing was sent`);
             this.stopTyping(batch);
+            job?.failed('failed');
             this.emitStatus();
             return { ok: false, reason: 'empty-reply' };
         }
@@ -255,7 +311,19 @@ export class BridgeService {
                       run: () => this.bestEffort('typing', () => this.transport.setTyping(replyTo, 'typing')),
                   };
         });
+        if (job && pacing.showTyping) {
+            // Nothing was read first, so the typing indicator for the first bubble starts here.
+            tasks.unshift({
+                at: now,
+                label: 'typing bubble 1',
+                essential: false,
+                tag: batch.id,
+                run: () => this.bestEffort('typing', () => this.transport.setTyping(replyTo, 'typing')),
+            });
+        }
         this.queue.schedule(batch.contactId, tasks);
+        if (job) job.sent();
+        else this.emit({ type: 'activity', direction: 'out', contactId: contact.id, replyTo });
         this.emitStatus();
         return { ok: true, bubbles: bubbles.length };
     }
@@ -265,6 +333,7 @@ export class BridgeService {
         const claimant = this.dispatcher.claimant(batchId);
         if (claimant !== clientId) return { ok: false, reason: 'not-claimed' };
         this.logger.warn(`SillyTavern could not reply to batch ${batchId}: ${reason}`);
+        if (this.accepted?.batchId === batchId) this.accepted = null;
         const released = this.dispatcher.release(batchId, clientId, 'failed');
         // The contact's message may already be in the chat even though no reply was written.
         const contact = released.ok ? findContact(this.config.get(), released.batch.contactId) : undefined;
@@ -332,6 +401,7 @@ export class BridgeService {
             return;
         }
         this.debouncer.push(decision.contact.id, message);
+        this.emit({ type: 'activity', direction: 'in', contactId: decision.contact.id, replyTo: message.replyTo });
     }
 
     private logIgnored(message: InboundMessage, reason: string): void {
@@ -371,9 +441,11 @@ export class BridgeService {
                 batch.messages.map((m) => m.text),
                 config.inbound,
             ),
-            note: resolveNote(config, contact),
+            note: batch.job ? null : resolveNote(config, contact),
             messageCount: batch.messages.length,
             receivedAt: first?.timestamp ?? batch.readyAt,
+            kind: batch.job?.kind ?? 'reply',
+            prompt: batch.job?.prompt ?? null,
         };
     }
 
@@ -400,8 +472,9 @@ export class BridgeService {
 
     private onDrop(batch: InboundBatch, reason: DropReason): void {
         this.records.delete(batch.id);
-        this.stopTyping(batch);
-        if (reason === 'stale') this.logger.info(`Dropped a batch from ${batch.contactId}: it was too old`);
+        if (batch.job) batch.job.failed(reason);
+        else this.stopTyping(batch);
+        if (reason === 'stale' && !batch.job) this.logger.info(`Dropped a batch from ${batch.contactId}: it was too old`);
         this.emit({ type: 'batch-dropped', batchId: batch.id, contactId: batch.contactId, reason });
         this.emitStatus();
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PRESETS } from '../src/config/presets.js';
-import { resolveNote, resolvePacing } from '../src/config/resolve.js';
+import { resolveNote, resolvePacing, resolveRules } from '../src/config/resolve.js';
 import { DEFAULT_NOTE, defaultConfig, PRESET_NAMES, pacingSchema, parseConfig } from '../src/config/schema.js';
 
 const contact = { id: '+447700900123', characterAvatar: 'Alice.png' };
@@ -33,7 +33,26 @@ describe('config schema', () => {
             label: '',
             enabled: true,
             characterAvatar: 'Alice.png',
+            proactive: false,
         });
+    });
+
+    it('checks time zones and quiet hours, and works out limits in the contact\u2019s own zone', () => {
+        const bad = parseConfig({ proactive: { timeZone: 'Mars/Base', quietStart: '25:00' }, contacts: [{ ...contact, timeZone: 'nope' }] });
+        expect(bad.ok).toBe(false);
+        if (!bad.ok) {
+            expect(bad.issues.join('\n')).toMatch(/contacts\.0\.timeZone: not a known time zone/);
+            expect(bad.issues.join('\n')).toMatch(/proactive\.quietStart: not a time/);
+        }
+
+        const good = parseConfig({
+            proactive: { timeZone: 'Europe/London', quietStart: '23:30' },
+            contacts: [contact, { id: '+15550109999', characterAvatar: 'B.png', timeZone: 'America/New_York' }],
+        });
+        if (!good.ok) throw new Error(good.issues.join());
+        const [here, there] = good.config.contacts.map((c) => resolveRules(good.config, c));
+        expect(here).toMatchObject({ timeZone: 'Europe/London', quietStart: 1410, quietEnd: 480, maxPerDay: 2, stopAfterUnanswered: 2 });
+        expect(there).toMatchObject({ timeZone: 'America/New_York' });
     });
 
     it('reports readable issues with paths', () => {

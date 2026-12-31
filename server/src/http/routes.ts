@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AiHealth, BackgroundStatus } from '../background/background-browser.js';
 import type { ConfigStore } from '../config/store.js';
 import type { BridgeEvent, BridgeService, BridgeStatus } from '../core/bridge-service.js';
+import type { ProactiveStatus, TryResult } from '../core/proactive.js';
 import type { Logger } from '../util/logger.js';
 import type { ClientRole, SseHub } from './sse.js';
 
@@ -18,6 +19,13 @@ export interface BackgroundControl {
     setLogin(username: string, password: string | undefined): Promise<void>;
 }
 
+/** What the routes need from characters texting first. */
+export interface ProactiveControl {
+    status(): ProactiveStatus[];
+    tryNow(contactId: string): TryResult;
+    clearFollowUps(contactId: string): void;
+}
+
 export interface RouteDeps {
     /** Read on every request, because the service is created after the routes are registered. */
     readonly service: BridgeService;
@@ -25,9 +33,10 @@ export interface RouteDeps {
     hub: SseHub;
     logger: Logger;
     background: BackgroundControl;
+    proactive: ProactiveControl;
 }
 
-export type FullStatus = BridgeStatus & { background: BackgroundStatus };
+export type FullStatus = BridgeStatus & { background: BackgroundStatus; proactive: ProactiveStatus[] };
 
 const clientIdSchema = z.string().min(1).max(100);
 const claimBody = z.object({ clientId: clientIdSchema });
@@ -38,6 +47,7 @@ const replyBody = z.object({
     characterName: z.string().max(200).optional(),
     userName: z.string().max(200).optional(),
 });
+const answerBody = z.object({ clientId: clientIdSchema, text: z.string().max(100_000) });
 const failBody = z.object({
     clientId: clientIdSchema,
     reason: z.string().max(2_000).default('unknown error'),
@@ -52,8 +62,9 @@ type Handler = (req: Request, res: Response) => Promise<void> | void;
  * HTTP API under /api/plugins/whatschat. SillyTavern mounts this router behind its own login
  * and CSRF protection, and parses JSON bodies before it.
  *
- * There is deliberately no endpoint that sends text to an arbitrary number: replies can only
- * answer a batch that an allowlisted contact started.
+ * There is deliberately no endpoint that sends given text to a given number. A message is either
+ * an answer to an allowlisted contact, or written by the character when it's asked whether it
+ * would text first, which only happens for contacts who have messaged before.
  */
 export function registerRoutes(router: Router, deps: RouteDeps): void {
     const { store, hub, logger } = deps;
@@ -125,7 +136,7 @@ export function registerRoutes(router: Router, deps: RouteDeps): void {
             res.status(409).json({ ok: false, reason: 'handled-in-background' });
             return;
         }
-        const result = deps.service.claim(batchId(req), body.clientId);
+        const result = deps.service.claim(idParam(req), body.clientId);
         if (result.ok) res.json(result);
         else res.status(409).json(result);
     }));
@@ -133,17 +144,36 @@ export function registerRoutes(router: Router, deps: RouteDeps): void {
     router.post('/batches/:id/reply', handle((req, res) => {
         const body = parseBody(replyBody, req, res);
         if (!body) return;
-        const result = deps.service.reply(batchId(req), body.clientId, body);
+        const result = deps.service.reply(idParam(req), body.clientId, body);
         if (result.ok) res.status(202).json(result);
         else res.status(result.reason === 'not-claimed' ? 409 : 422).json(result);
+    }));
+
+    // The character's answer to a job (would it text first? anything to follow up on?).
+    router.post('/batches/:id/answer', handle((req, res) => {
+        const body = parseBody(answerBody, req, res);
+        if (!body) return;
+        const result = deps.service.answer(idParam(req), body.clientId, body.text);
+        res.status(result.ok ? 200 : 409).json(result);
     }));
 
     router.post('/batches/:id/fail', handle((req, res) => {
         const body = parseBody(failBody, req, res);
         if (!body) return;
-        const result = deps.service.fail(batchId(req), body.clientId, body.reason, body.chatFile);
+        const result = deps.service.fail(idParam(req), body.clientId, body.reason, body.chatFile);
         if (result.ok) res.json(result);
         else res.status(409).json(result);
+    }));
+
+    // "Try now" in the panel: ask the character whether it would text this contact.
+    router.post('/proactive/:id/try', handle((req, res) => {
+        const result = deps.proactive.tryNow(idParam(req));
+        res.status(result.ok ? 202 : 409).json(result);
+    }));
+
+    router.delete('/proactive/:id/follow-ups', handle((req, res) => {
+        deps.proactive.clearFollowUps(idParam(req));
+        res.json(fullStatus(deps));
     }));
 
     // A tab saw SillyTavern's settings, a character or a lorebook change. The hidden page
@@ -180,7 +210,7 @@ export function registerRoutes(router: Router, deps: RouteDeps): void {
 }
 
 export function fullStatus(deps: RouteDeps): FullStatus {
-    return { ...deps.service.status(), background: deps.background.status() };
+    return { ...deps.service.status(), background: deps.background.status(), proactive: deps.proactive.status() };
 }
 
 const isWorker = (role: ClientRole): boolean => role === 'worker';
@@ -219,6 +249,8 @@ export function forwardEvents(deps: RouteDeps): { stop: () => void; announce: ()
                     (role) => role === 'tab',
                 );
                 break;
+            case 'activity':
+                break;
         }
     });
     const offConfig = deps.store.onChange((config) => {
@@ -237,7 +269,7 @@ export function forwardEvents(deps: RouteDeps): { stop: () => void; announce: ()
     };
 }
 
-function batchId(req: Request): string {
+function idParam(req: Request): string {
     return req.params['id'] ?? '';
 }
 

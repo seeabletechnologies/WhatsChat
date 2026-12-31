@@ -237,6 +237,43 @@ describe('event stream and batch flow', () => {
     });
 });
 
+describe('texting first', () => {
+    it('tries on request, asks a connected page and sends only what the character wrote', async () => {
+        await api('PUT', '/config', { ...BASE_CONFIG, contacts: [{ ...BASE_CONFIG.contacts[0], proactive: true }] });
+        const route = `/proactive/${encodeURIComponent(ALICE)}`;
+        expect(await api('POST', `${route}/try`)).toEqual({ status: 409, json: { ok: false, reason: 'never-messaged' } });
+
+        const { client, clientId } = await events();
+        transport.receive(ALICE, 'hi');
+        const first = (await client.next('batch')).data as { id: string };
+        await api('POST', `/batches/${first.id}/claim`, { clientId });
+        await api('POST', `/batches/${first.id}/reply`, { clientId, text: 'hello' });
+
+        expect((await api('POST', `${route}/try`)).status).toBe(202);
+        const job = (await client.next('batch')).data as { id: string; kind: string; prompt: string };
+        expect(job.kind).toBe('initiate');
+        expect((await api('POST', `/batches/${job.id}/answer`, { clientId, text: 'x' })).status).toBe(409); // not claimed yet
+        await api('POST', `/batches/${job.id}/claim`, { clientId });
+        expect((await api('POST', `/batches/${job.id}/answer`, { clientId, text: 'thinking of you' })).json).toEqual({
+            ok: true, send: true, text: 'thinking of you',
+        });
+        await api('POST', `/batches/${job.id}/reply`, { clientId, text: 'something else' });
+        await waitFor(() => transport.sent().length === 2);
+        expect(transport.sent()).toEqual(['hello', 'thinking of you']);
+        expect((await api('GET', '/status')).json).toMatchObject({ proactive: [{ contactId: ALICE, state: 'ready', sentToday: 1 }] });
+        expect((await api('DELETE', `${route}/follow-ups`)).status).toBe(200);
+    });
+
+    it('remembers across a restart who has messaged', async () => {
+        await api('PUT', '/config', { ...BASE_CONFIG, contacts: [{ ...BASE_CONFIG.contacts[0], proactive: true }] });
+        transport.receive(ALICE, 'hi');
+        await plugin.close();
+        await new Promise((resolve) => server.close(resolve));
+        await startPlugin();
+        expect((await api('GET', '/status')).json).toMatchObject({ proactive: [{ state: 'ready' }] });
+    });
+});
+
 describe('background replies', () => {
     async function enableBackground(): Promise<void> {
         await api('PUT', '/config', { ...BASE_CONFIG, background: { enabled: true, url: 'http://127.0.0.1:1/' } });

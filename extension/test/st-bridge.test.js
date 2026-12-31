@@ -42,7 +42,7 @@ function fakeSillyTavern() {
         extensionSettings: {},
         getRequestHeaders: () => ({ 'X-CSRF-Token': 't' }),
         getCurrentChatId: () => undefined,
-        saveChat: () => Promise.resolve(),
+        saveChat: vi.fn(() => Promise.resolve()),
         selectCharacterById: vi.fn((/** @type {number} */ id) => {
             if (!state.ignoreSelect) {
                 state.characterId = String(id);
@@ -72,6 +72,12 @@ function fakeSillyTavern() {
             return Promise.resolve();
         }),
         reloadCurrentChat: vi.fn(() => Promise.resolve()),
+        chatMetadata: /** @type {Record<string, unknown>} */ ({}),
+        generateQuietPrompt: vi.fn(() => Promise.resolve(/** @type {string | undefined} */ ('morning!'))),
+        saveReply: vi.fn((/** @type {{ getMessage: string }} */ { getMessage }) => {
+            state.chat.push({ name: 'Seraphina', is_user: false, is_system: false, mes: getMessage });
+            return Promise.resolve({});
+        }),
         generate: vi.fn(() => {
             if (state.replyOnGenerate) state.chat.push({ name: 'Seraphina', is_user: false, is_system: false, mes: 'hello there' });
             return Promise.resolve();
@@ -207,6 +213,23 @@ describe('st-bridge', () => {
         expect(await st.bridge.generateReply()).toBe('hello there');
         st.state.replyOnGenerate = false;
         await expect(st.bridge.generateReply()).rejects.toThrow('did not produce a reply');
+    });
+
+    it('asks quietly without touching the chat, and fails clearly without an answer', async () => {
+        const st = fakeSillyTavern();
+        expect(await st.bridge.askQuietly('Would you text?')).toBe('morning!');
+        expect(st.ctx.generateQuietPrompt).toHaveBeenCalledWith({ quietPrompt: 'Would you text?' });
+        expect(st.state.chat).toEqual([]);
+        st.ctx.generateQuietPrompt.mockResolvedValue(undefined);
+        await expect(st.bridge.askQuietly('?')).rejects.toThrow('did not produce an answer');
+    });
+
+    it('adds a message from the character and saves the chat', async () => {
+        const st = fakeSillyTavern();
+        await st.bridge.addCharacterMessage('hey you');
+        expect(st.ctx.saveReply).toHaveBeenCalledWith({ type: 'normal', getMessage: 'hey you' });
+        expect(st.ctx.saveChat).toHaveBeenCalledOnce();
+        expect(st.ctx.chatMetadata['tainted']).toBe(true);
     });
 
     it('waits while SillyTavern is generating or saving', async () => {
