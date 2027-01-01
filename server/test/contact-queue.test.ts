@@ -131,6 +131,61 @@ describe('ContactQueue', () => {
         expect(log).toEqual([]);
     });
 
+    it('holds yielding tasks, then carries on with the same spacing', async () => {
+        queue.schedule('a', [
+            task('read', 1_000),
+            task('send0', 2_000, { yields: true }),
+            task('typing1', 3_000, { yields: true }),
+            task('send1', 6_000, { yields: true }),
+        ]);
+        queue.hold('a');
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(log).toEqual(['read@1000']);
+        queue.release('a', 2_000);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(log).toEqual(['read@1000', 'send0@22000', 'typing1@23000', 'send1@26000']);
+        expect(queue.pending()).toBe(0);
+    });
+
+    it('a hold that ends before anything was due only adds the lead time', async () => {
+        queue.schedule('a', [task('send0', 10_000, { yields: true }), task('send1', 12_000, { yields: true })]);
+        queue.hold('a');
+        await vi.advanceTimersByTimeAsync(1_000);
+        queue.release('a', 2_000);
+        await vi.advanceTimersByTimeAsync(7_500);
+        queue.hold('a');
+        queue.release('a', 2_000);
+        queue.release('a', 60_000); // not held: no effect
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(log).toEqual(['send0@10500', 'send1@12500']);
+    });
+
+    it('stops waiting after five minutes in total, still spaced out', async () => {
+        queue.schedule('a', [task('send0', 1_000, { yields: true }), task('send1', 3_000, { yields: true })]);
+        queue.hold('a');
+        await vi.advanceTimersByTimeAsync(200_000);
+        queue.release('a', 2_000);
+        await vi.advanceTimersByTimeAsync(1_000);
+        queue.hold('a');
+        await vi.advanceTimersByTimeAsync(98_999);
+        expect(log).toEqual([]);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(log).toEqual(['send0@300000', 'send1@302000']);
+    });
+
+    it('holds only that contact, can be cancelled while held, and sends at shutdown', async () => {
+        queue.hold('a');
+        queue.schedule('a', [task('a0', 0, { yields: true, tag: 'x' }), task('a1', 0, { yields: true, tag: 'y' })]);
+        queue.schedule('b', [task('b0', 0, { yields: true })]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(log).toEqual(['b0@0']);
+        queue.cancel('a', (t) => t.tag === 'x');
+        const flushed = queue.flush(5_000);
+        await vi.advanceTimersByTimeAsync(0);
+        await flushed;
+        expect(log).toEqual(['b0@0', 'a1@1000']);
+    });
+
     it('whenIdle resolves once the queue drains', async () => {
         queue.schedule('a', [task('one', 1_000)]);
         let idle = false;

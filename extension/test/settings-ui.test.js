@@ -10,7 +10,7 @@ const CONFIG = {
     enabled: true,
     contacts: [{ id: '+447700900123', label: 'Alice', enabled: true, characterAvatar: 'Seraphina.png', chatFile: 'Seraphina - WhatsApp', proactive: false }],
     realistic: { preset: 'natural', injectNote: true, note: 'You are texting.', overrides: { readDelayMs: { min: 1000, max: 2000 } } },
-    inbound: { quietMs: 6000, maxWaitMs: 45000, maxMessages: 10, mediaPlaceholders: true, neutraliseMacros: true },
+    inbound: { quietMs: 6000, maxWaitMs: 45000, maxMessages: 10, mediaPlaceholders: true, neutraliseMacros: true, waitWhileTyping: true },
     cleaner: { actions: 'remove', stripMarkdown: true, dropUnfinishedSentence: false, maxChars: 2000 },
     splitter: { maxBubbleChars: 300, minBubbleChars: 20, maxBubbles: 6 },
     dispatch: { leaseMs: 120000, maxAgeMs: 43200000 },
@@ -210,12 +210,15 @@ describe('SettingsPanel', () => {
         $('[data-field="proactive"]').checked = true;
         type($('[data-field="timeZone"]'), 'America/New_York');
         $('[data-setting="dailyMoments"]').checked = false;
+        expect($('[data-setting="waitWhileTyping"]').checked).toBe(true);
+        $('[data-setting="waitWhileTyping"]').checked = false;
         type($('[data-setting="maxPerDay"]'), '1');
         type($('[data-setting="quietStart"]'), '23:30');
         $('[data-action="save"]').click();
         await flush();
         const saved = api.saveConfig.mock.calls[0][0];
         expect(saved.contacts[0]).toMatchObject({ proactive: true, timeZone: 'America/New_York' });
+        expect(saved.inbound.waitWhileTyping).toBe(false);
         expect(saved.proactive).toEqual({
             ...CONFIG.proactive, dailyMoments: false, maxPerDay: 1, quietStart: '23:30', timeZone: here,
         });

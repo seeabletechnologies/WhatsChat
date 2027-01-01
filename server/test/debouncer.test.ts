@@ -20,8 +20,16 @@ afterEach(() => {
 
 describe('closeAt', () => {
     it('is the earlier of quiet and max wait', () => {
-        expect(closeAt({ firstAt: 0, lastAt: 0 }, options)).toBe(1_000);
-        expect(closeAt({ firstAt: 0, lastAt: 4_500 }, options)).toBe(5_000);
+        const notTyping = { typing: false, typingEndedAt: null };
+        expect(closeAt({ firstAt: 0, lastAt: 0, ...notTyping }, options)).toBe(1_000);
+        expect(closeAt({ firstAt: 0, lastAt: 4_500, ...notTyping }, options)).toBe(5_000);
+    });
+
+    it('waits for someone typing, then for the quiet period again, but not for ever', () => {
+        const limit = 5 * 60_000;
+        expect(closeAt({ firstAt: 0, lastAt: 0, typing: true, typingEndedAt: null }, options)).toBe(limit);
+        expect(closeAt({ firstAt: 0, lastAt: 0, typing: false, typingEndedAt: 60_000 }, options)).toBe(61_000);
+        expect(closeAt({ firstAt: 0, lastAt: 0, typing: false, typingEndedAt: limit - 1 }, options)).toBe(limit);
     });
 });
 
@@ -54,6 +62,30 @@ describe('Debouncer', () => {
         }
         expect(batches[0]?.[1]).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8']);
         expect(batches[0]?.[1].length).toBe(9);
+    });
+
+    it('stays open while they type the next message', () => {
+        debouncer.setTyping('a', true); // nothing open yet: no effect
+        debouncer.push('a', '1');
+        vi.advanceTimersByTime(500);
+        debouncer.setTyping('a', true);
+        vi.advanceTimersByTime(60_000);
+        expect(batches).toEqual([]);
+        debouncer.setTyping('a', false);
+        debouncer.push('a', '2');
+        vi.advanceTimersByTime(999);
+        expect(batches).toEqual([]);
+        vi.advanceTimersByTime(1);
+        expect(batches).toEqual([['a', ['1', '2']]]);
+    });
+
+    it('closes after the quiet period if they stop typing without sending', () => {
+        debouncer.push('a', '1');
+        debouncer.setTyping('a', true);
+        vi.advanceTimersByTime(3_000);
+        debouncer.setTyping('a', false);
+        vi.advanceTimersByTime(1_000);
+        expect(batches).toEqual([['a', ['1']]]);
     });
 
     it('closes immediately at maxMessages', () => {

@@ -52,6 +52,11 @@ export interface TransportStatus {
 
 export type TypingState = 'typing' | 'paused';
 
+export interface ContactTypingEvent {
+    readonly contactId: string;
+    readonly typing: boolean;
+}
+
 export interface MessagingTransport {
     readonly kind: string;
     connect(): Promise<void>;
@@ -67,6 +72,12 @@ export interface MessagingTransport {
     /** "typing" stays on (refreshed as the network requires) until "paused" or a sendText. */
     setTyping(to: ReplyAddress, state: TypingState): Promise<void>;
     markRead(refs: readonly MessageRef[]): Promise<void>;
+    /**
+     * Ask to hear when this contact is typing, for at least `forMs`. Best effort: a network that
+     * can't tell never reports it. On WhatsApp this makes us appear online meanwhile.
+     */
+    watchTyping(contactId: string, to: ReplyAddress, forMs: number): Promise<void>;
+    onTyping(handler: (event: ContactTypingEvent) => void): () => void;
     getStatus(): TransportStatus;
 }
 

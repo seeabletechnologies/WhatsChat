@@ -400,3 +400,109 @@ describe('BridgeService close', () => {
         expect(offered()).toEqual([]);
     });
 });
+
+describe('BridgeService while the contact is typing', () => {
+    const sends = () => transport.calls.flatMap((c) => (c.kind === 'sendText' ? [`${c.text}@${String(c.at - 1_000_000)}`] : []));
+
+    it('does not hand their messages over until they have finished', async () => {
+        setup();
+        transport.receive(ALICE, 'so I was thinking');
+        expect(transport.watched).toEqual([ALICE]);
+        await vi.advanceTimersByTimeAsync(500);
+        transport.contactTyping(ALICE, true);
+        for (let i = 0; i < 6; i++) {
+            await vi.advanceTimersByTimeAsync(10_000);
+            transport.contactTyping(ALICE, true); // WhatsApp repeats it
+        }
+        expect(offered()).toEqual([]);
+        transport.receive(ALICE, 'we should go on Friday');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(offered().map((b) => b.text)).toEqual(['so I was thinking\nwe should go on Friday']);
+    });
+
+    it('carries on if the notice that they stopped gets lost', async () => {
+        setup();
+        transport.receive(ALICE, 'hi');
+        transport.contactTyping(ALICE, true);
+        await vi.advanceTimersByTimeAsync(25_000);
+        expect(offered()).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(offered()).toHaveLength(1);
+    });
+
+    it('holds a written reply, hides "typing\u2026", then finishes it at a natural pace', async () => {
+        setup({ realistic: { preset: 'quick' }, splitter: { minBubbleChars: 0 } });
+        transport.receive(ALICE, 'hi');
+        await vi.advanceTimersByTimeAsync(1_000);
+        const batch = claimed(offered()[0]!.id);
+        await vi.advanceTimersByTimeAsync(12_000); // read, and "typing" shown
+        expect(transport.calls.map((c) => c.kind)).toEqual(['markRead', 'setTyping']);
+        transport.contactTyping(ALICE, true);
+        service.reply(batch.id, 'tab-1', { text: 'first\n\nsecond' });
+        transport.receive(BOB, 'unrelated'); // other people aren't held up
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(transport.sent()).toEqual([]);
+        expect(transport.calls.at(-1)).toMatchObject({ kind: 'setTyping', state: 'paused' });
+        expect(offered().map((b) => b.contactId)).toEqual([ALICE, BOB]);
+
+        const released = Date.now() - 1_000_000;
+        transport.contactTyping(ALICE, false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(transport.calls.at(-1)).toMatchObject({ kind: 'setTyping', state: 'typing' });
+        await vi.advanceTimersByTimeAsync(60_000);
+        const [first, second] = sends().map((s) => s.split('@')) as [[string, string], [string, string]];
+        expect([first[0], second[0]]).toEqual(['first', 'second']);
+        expect(Number(first[1]) - released).toBeGreaterThanOrEqual(1_500);
+        expect(Number(first[1]) - released).toBeLessThanOrEqual(4_000);
+        expect(Number(second[1]) - Number(first[1])).toBeGreaterThan(1_000); // not a burst
+    });
+
+    it('does not ask a character to text first someone who is typing', () => {
+        setup();
+        const job = { kind: 'initiate' as const, prompt: '?', answered: () => null, sent: vi.fn(), failed: vi.fn() };
+        transport.contactTyping(ALICE, true);
+        expect(service.startJob(ALICE, { transport: 'fake', id: 'a' }, job)).toBe(false);
+        transport.contactTyping(ALICE, false);
+        expect(service.startJob(ALICE, { transport: 'fake', id: 'a' }, job)).toBe(true);
+    });
+
+    it('can be switched off, which also lets go of anything waiting', async () => {
+        setup();
+        transport.receive(ALICE, 'hi');
+        transport.contactTyping(ALICE, true);
+        await vi.advanceTimersByTimeAsync(5_000);
+        await config.update((draft) => {
+            draft.inbound.waitWhileTyping = false;
+        });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(offered()).toHaveLength(1);
+
+        transport.receive(BOB, 'hi');
+        transport.contactTyping(BOB, true);
+        expect(transport.watched).toEqual([ALICE]);
+        service.fail(offered()[0]!.id, 'nobody', 'x');
+        claimed(offered()[0]!.id);
+        service.fail(offered()[0]!.id, 'tab-1', 'x');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(offered()).toHaveLength(2);
+    });
+
+    it('sends a held reply at shutdown, and nothing to a contact switched off meanwhile', async () => {
+        setup();
+        for (const id of [ALICE, BOB]) transport.receive(id, 'hi');
+        await vi.advanceTimersByTimeAsync(1_000);
+        for (const [i, id] of [ALICE, BOB].entries()) {
+            claimed(offered()[i]!.id);
+            transport.contactTyping(id, true);
+            service.reply(offered()[i]!.id, 'tab-1', { text: `reply ${String(i)}` });
+        }
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(transport.sent()).toEqual([]);
+        await config.update((draft) => {
+            draft.contacts[1]!.enabled = false;
+        });
+        await vi.advanceTimersByTimeAsync(10_000);
+        await service.close();
+        expect(transport.sent()).toEqual(['reply 0']);
+    });
+});

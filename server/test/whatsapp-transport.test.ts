@@ -32,6 +32,7 @@ class FakeSocket implements SocketLike {
         this.presence.push(jid ? `${type}:${jid}` : type);
         return Promise.resolve();
     });
+    presenceSubscribe = vi.fn<(jid: string) => Promise<void>>(() => Promise.resolve());
     readMessages = vi.fn<(keys: WAMessageKey[]) => Promise<void>>(() => Promise.resolve());
     logout = vi.fn(() => Promise.resolve());
     end = vi.fn(() => Promise.resolve());
@@ -339,3 +340,60 @@ function textMessage(text: string, jid = PN, fromMe = false): BaileysEventMap['m
         message: { conversation: text },
     };
 }
+
+describe('WhatsAppTransport watching for typing', () => {
+    const LID = '99887766@lid';
+    let typing: string[];
+
+    async function watching(): Promise<FakeSocket> {
+        const s = await connected();
+        typing = [];
+        transport.onTyping((e) => typing.push(`${e.contactId} ${e.typing ? 'typing' : 'stopped'}`));
+        return s;
+    }
+
+    const presence = (jid: string, state: 'composing' | 'recording' | 'available' | 'unavailable') => ({
+        'presence.update': { id: jid, presences: { [jid]: { lastKnownPresence: state } } },
+    });
+
+    it('goes online, asks once per chat, and reports typing and voice recording', async () => {
+        const s = await watching();
+        await transport.watchTyping('+447700900123', TO, 6_000);
+        await transport.watchTyping('+447700900123', TO, 6_000);
+        expect(s.presence).toEqual(['available']);
+        expect(s.presenceSubscribe.mock.calls).toEqual([[PN]]);
+        for (const state of ['composing', 'available', 'recording', 'unavailable'] as const) await s.emit(presence(PN, state));
+        expect(typing).toEqual(['+447700900123 typing', '+447700900123 stopped', '+447700900123 typing', '+447700900123 stopped']);
+    });
+
+    it('recognises a contact by LID, whether that is how we asked or not', async () => {
+        const s = await watching();
+        await transport.watchTyping('+447700900123', { transport: 'whatsapp', id: LID }, 6_000);
+        await s.emit(presence(LID, 'composing'));
+        s.signalRepository.lidMapping.getPNForLID.mockResolvedValue('447700900456@s.whatsapp.net');
+        await s.emit(presence('111@lid', 'composing'));
+        await s.emit(presence('12345-678@g.us', 'composing'));
+        expect(typing).toEqual(['+447700900123 typing', '+447700900456 typing']);
+    });
+
+    it('stays online long enough to hear them, then goes offline and asks again next time', async () => {
+        const s = await watching();
+        await transport.watchTyping('+447700900123', TO, 60_000);
+        await vi.advanceTimersByTimeAsync(50_000);
+        await s.emit(presence(PN, 'composing'));
+        await vi.advanceTimersByTimeAsync(59_000);
+        expect(s.presence).toEqual(['available']);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(s.presence).toEqual(['available', 'unavailable']);
+        await transport.watchTyping('+447700900123', TO, 6_000);
+        expect(s.presenceSubscribe).toHaveBeenCalledTimes(2);
+    });
+
+    it('tries again after a failed request', async () => {
+        const s = await watching();
+        s.presenceSubscribe.mockRejectedValueOnce(new Error('nope'));
+        await expect(transport.watchTyping('+447700900123', TO, 0)).rejects.toThrow('nope');
+        await transport.watchTyping('+447700900123', TO, 0);
+        expect(s.presenceSubscribe).toHaveBeenCalledTimes(2);
+    });
+});

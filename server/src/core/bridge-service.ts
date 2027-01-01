@@ -7,10 +7,11 @@ import { BatchDispatcher, type BatchJob, type DropReason, type InboundBatch } fr
 import { splitBubbles } from './bubble-splitter.js';
 import { ContactQueue, type TimedTask } from './contact-queue.js';
 import { findContact, routeInbound } from './contact-router.js';
+import { ContactTyping } from './contact-typing.js';
 import { Debouncer } from './debouncer.js';
 import { joinBatchText } from './inbound-text.js';
 import { planDelivery, planRead } from './pacing.js';
-import type { Rng } from './random.js';
+import { type Rng, sampleRange } from './random.js';
 import { cleanReply } from './reply-cleaner.js';
 import { type Scheduler, sleep } from './scheduler.js';
 
@@ -109,6 +110,9 @@ interface AcceptedAnswer {
 
 const PAUSED_TAG = 'typing-paused';
 
+/** Once a contact stops typing, a reply that was waiting carries on after about this long. */
+const RESUME_AFTER_MS = { min: 1_500, max: 4_000 };
+
 /**
  * Wires a transport to SillyTavern: inbound messages → allowlist → debouncer → dispatcher →
  * (extension claims and generates) → reply → cleaner → splitter → pacing → per-contact queue
@@ -126,6 +130,9 @@ export class BridgeService {
     private readonly debouncer: Debouncer<InboundMessage>;
     private readonly dispatcher: BatchDispatcher;
     private readonly queue: ContactQueue;
+    private readonly contactTyping: ContactTyping;
+    /** Contacts who should currently see "typing…" from us. */
+    private readonly typingShown = new Map<string, ReplyAddress>();
     private readonly records = new Map<string, BatchRecord>();
     private accepted: AcceptedAnswer | null = null;
     private readonly listeners = new Set<(event: BridgeEvent) => void>();
@@ -153,6 +160,9 @@ export class BridgeService {
             },
             this.logger,
         );
+        this.contactTyping = new ContactTyping(this.scheduler, (contactId, typing) => {
+            this.onContactTyping(contactId, typing);
+        });
         this.dispatcher = new BatchDispatcher(
             this.scheduler,
             () => this.config.get().dispatch,
@@ -176,6 +186,9 @@ export class BridgeService {
         this.unsubscribers.push(
             this.transport.onMessage((message) => {
                 this.handleInbound(message);
+            }),
+            this.transport.onTyping(({ contactId, typing }) => {
+                this.handleTyping(contactId, typing);
             }),
             this.transport.onStatus(() => {
                 this.emitStatus();
@@ -232,6 +245,7 @@ export class BridgeService {
      */
     startJob(contactId: string, replyTo: ReplyAddress, job: BatchJob): boolean {
         if (this.closed || this.transport.getStatus().state !== 'connected') return false;
+        if (this.contactTyping.isTyping(contactId)) return false; // they're about to text anyway
         const started = this.dispatcher.enqueueJob(contactId, replyTo, job);
         if (started) this.emitStatus();
         return started;
@@ -301,25 +315,23 @@ export class BridgeService {
                       label: `send bubble ${String(step.bubble + 1)}/${String(bubbles.length)}`,
                       essential: true,
                       tag: batch.id,
-                      run: () => this.sendWithRetry(replyTo, text),
+                      yields: true,
+                      run: () => {
+                          this.typingShown.delete(contact.id);
+                          return this.sendWithRetry(replyTo, text);
+                      },
                   }
-                : {
-                      at: step.at,
-                      label: `typing bubble ${String(step.bubble + 1)}`,
-                      essential: false,
-                      tag: batch.id,
-                      run: () => this.bestEffort('typing', () => this.transport.setTyping(replyTo, 'typing')),
-                  };
+                : this.typingTask(batch, step.at, step.bubble);
         });
         if (job && pacing.showTyping) {
             // Nothing was read first, so the typing indicator for the first bubble starts here.
             tasks.unshift({
                 at: now,
-                label: 'typing bubble 1',
+                label: 'watch for typing',
                 essential: false,
                 tag: batch.id,
-                run: () => this.bestEffort('typing', () => this.transport.setTyping(replyTo, 'typing')),
-            });
+                run: () => this.watchTyping(contact.id, replyTo),
+            }, this.typingTask(batch, now, 0));
         }
         this.queue.schedule(batch.contactId, tasks);
         if (job) job.sent();
@@ -381,6 +393,7 @@ export class BridgeService {
         for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
         this.debouncer.cancelAll();
         this.dispatcher.dispose();
+        this.contactTyping.dispose();
         this.records.clear();
         await this.queue.flush(this.flushTimeoutMs);
         try {
@@ -400,8 +413,33 @@ export class BridgeService {
             this.logIgnored(message, decision.reason);
             return;
         }
+        this.contactTyping.set(decision.contact.id, false); // they just pressed send
         this.debouncer.push(decision.contact.id, message);
+        void this.watchTyping(decision.contact.id, message.replyTo);
         this.emit({ type: 'activity', direction: 'in', contactId: decision.contact.id, replyTo: message.replyTo });
+    }
+
+    private handleTyping(contactId: string, typing: boolean): void {
+        const config = this.config.get();
+        const decision = routeInbound(config, contactId);
+        if (this.closed || decision.kind === 'ignore' || !config.inbound.waitWhileTyping) return;
+        this.contactTyping.set(decision.contact.id, typing);
+    }
+
+    /** While they type, neither their messages nor our replies go through. */
+    private onContactTyping(contactId: string, typing: boolean): void {
+        this.debouncer.setTyping(contactId, typing);
+        if (typing) this.queue.hold(contactId);
+        else this.queue.release(contactId, sampleRange(RESUME_AFTER_MS, this.rng));
+        const shownTo = this.typingShown.get(contactId);
+        if (shownTo) void this.bestEffort('typing', () => this.transport.setTyping(shownTo, typing ? 'paused' : 'typing'));
+    }
+
+    /** Ask to hear about their typing until the current batch would close, or the reply is under way. */
+    private async watchTyping(contactId: string, replyTo: ReplyAddress): Promise<void> {
+        const { waitWhileTyping, quietMs } = this.config.get().inbound;
+        if (!waitWhileTyping) return;
+        await this.bestEffort('watch for typing', () => this.transport.watchTyping(contactId, replyTo, quietMs));
     }
 
     private logIgnored(message: InboundMessage, reason: string): void {
@@ -456,18 +494,33 @@ export class BridgeService {
         const refs = batch.messages.map((m) => m.ref);
         const replyTo = batch.replyTo;
         const tasks: TimedTask[] = [
-            { at: plan.readAt, label: 'mark read', essential: false, tag: batch.id, run: () => this.bestEffort('mark read', () => this.transport.markRead(refs)) },
-        ];
-        if (pacing.showTyping) {
-            tasks.push({
-                at: plan.typingFrom,
-                label: 'typing bubble 1',
+            {
+                at: plan.readAt,
+                label: 'mark read',
                 essential: false,
                 tag: batch.id,
-                run: () => this.bestEffort('typing', () => this.transport.setTyping(replyTo, 'typing')),
-            });
-        }
+                run: async () => {
+                    await this.bestEffort('mark read', () => this.transport.markRead(refs));
+                    await this.watchTyping(batch.contactId, replyTo);
+                },
+            },
+        ];
+        if (pacing.showTyping) tasks.push(this.typingTask(batch, plan.typingFrom, 0));
         this.queue.schedule(batch.contactId, tasks);
+    }
+
+    private typingTask(batch: InboundBatch, at: number, bubble: number): TimedTask {
+        return {
+            at,
+            label: `typing bubble ${String(bubble + 1)}`,
+            essential: false,
+            tag: batch.id,
+            yields: true,
+            run: () => {
+                this.typingShown.set(batch.contactId, batch.replyTo);
+                return this.bestEffort('typing', () => this.transport.setTyping(batch.replyTo, 'typing'));
+            },
+        };
     }
 
     private onDrop(batch: InboundBatch, reason: DropReason): void {
@@ -482,6 +535,7 @@ export class BridgeService {
     /** Cancel a batch's pending read/typing and make sure no typing indicator is left showing. */
     private stopTyping(batch: InboundBatch): void {
         this.queue.cancel(batch.contactId, (task) => task.tag === batch.id && !task.essential);
+        this.typingShown.delete(batch.contactId);
         if (this.transport.getStatus().state !== 'connected') return;
         const replyTo = batch.replyTo;
         this.queue.schedule(batch.contactId, [
@@ -548,8 +602,11 @@ export class BridgeService {
                 this.debouncer.cancel(old.id);
                 this.dispatcher.cancelContact(old.id);
                 this.queue.cancel(old.id);
+                this.typingShown.delete(old.id);
+                this.contactTyping.set(old.id, false);
             }
         }
+        if (!next.inbound.waitWhileTyping) this.contactTyping.clear();
         this.emitStatus();
     }
 
@@ -557,6 +614,8 @@ export class BridgeService {
         this.debouncer.cancelAll();
         this.dispatcher.cancelAll();
         this.queue.cancelAll();
+        this.typingShown.clear();
+        this.contactTyping.clear();
         this.records.clear();
     }
 

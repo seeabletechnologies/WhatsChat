@@ -1,11 +1,12 @@
 import { mkdir, rm } from 'node:fs/promises';
 import type { BaileysEventMap, proto, WAMessageKey, WAPresence } from 'baileys';
-import { DisconnectReason } from 'baileys';
+import { DisconnectReason, jidNormalizedUser } from 'baileys';
 import { createRng, randomSeed, type Rng } from '../core/random.js';
 import type { Scheduler, TimerHandle } from '../core/scheduler.js';
 import type { Logger } from '../util/logger.js';
 import { type BackoffOptions, backoffDelay, DEFAULT_BACKOFF } from './backoff.js';
 import type {
+    ContactTypingEvent,
     InboundMessage,
     MessageRef,
     MessagingTransport,
@@ -14,7 +15,7 @@ import type {
     TypingState,
 } from './types.js';
 import { TransportUnavailableError } from './types.js';
-import { toInboundMessage } from './whatsapp-mapping.js';
+import { isOneToOneChat, resolveContactId, toInboundMessage } from './whatsapp-mapping.js';
 
 /** The parts of a Baileys socket this transport uses, so tests can supply a fake. */
 export interface SocketLike {
@@ -22,6 +23,7 @@ export interface SocketLike {
     user?: { id: string } | undefined;
     sendMessage(jid: string, content: { text: string }): Promise<{ key: WAMessageKey; message?: proto.IMessage | null } | undefined>;
     sendPresenceUpdate(type: WAPresence, toJid?: string): Promise<void>;
+    presenceSubscribe(toJid: string): Promise<void>;
     readMessages(keys: WAMessageKey[]): Promise<void>;
     logout(msg?: string): Promise<void>;
     end(error: Error | undefined): Promise<void> | void;
@@ -84,10 +86,16 @@ export class WhatsAppTransport implements MessagingTransport {
     private reconnectTimer: TimerHandle | null = null;
     private readonly typing = new Map<string, TypingTimer>();
     private online = false;
+    private onlineUntil = 0;
     private onlineTimer: TimerHandle | null = null;
+    /** Chats we've asked for typing notices from while online, and whose they are. */
+    private readonly watched = new Map<string, string>();
+    /** How long to keep listening after each sign of typing. */
+    private watchMs = 0;
     private readonly sent = new Map<string, proto.IMessage>();
     private readonly messageHandlers = new Set<(message: InboundMessage) => void>();
     private readonly statusHandlers = new Set<(status: TransportStatus) => void>();
+    private readonly typingHandlers = new Set<(event: ContactTypingEvent) => void>();
 
     private readonly scheduler: Scheduler;
     private readonly logger: Logger;
@@ -189,6 +197,28 @@ export class WhatsAppTransport implements MessagingTransport {
         this.touchOnline();
     }
 
+    /** WhatsApp only reports typing to someone who appears online and has asked about that chat. */
+    async watchTyping(contactId: string, to: ReplyAddress, forMs: number): Promise<void> {
+        const socket = this.requireSocket();
+        await this.goOnline(socket);
+        this.watchMs = forMs;
+        this.touchOnline(forMs);
+        const jid = jidNormalizedUser(to.id);
+        if (this.watched.has(jid)) return;
+        this.watched.set(jid, contactId);
+        try {
+            await socket.presenceSubscribe(jid);
+        } catch (error) {
+            this.watched.delete(jid);
+            throw error;
+        }
+    }
+
+    onTyping(handler: (event: ContactTypingEvent) => void): () => void {
+        this.typingHandlers.add(handler);
+        return () => this.typingHandlers.delete(handler);
+    }
+
     // ---- connection lifecycle ----
 
     private async open(): Promise<void> {
@@ -243,6 +273,8 @@ export class WhatsAppTransport implements MessagingTransport {
         if (upsert?.type === 'notify') {
             for (const raw of upsert.messages) await this.handleIncoming(raw, socket);
         }
+        const presence = events['presence.update'];
+        if (presence) await this.handlePresence(presence, socket);
     }
 
     private async handleConnectionUpdate(update: BaileysEventMap['connection.update'], socket: SocketLike): Promise<void> {
@@ -299,6 +331,26 @@ export class WhatsAppTransport implements MessagingTransport {
         }
     }
 
+    private async handlePresence(update: BaileysEventMap['presence.update'], socket: SocketLike): Promise<void> {
+        const jid = jidNormalizedUser(update.id);
+        if (!isOneToOneChat(jid)) return;
+        // The notice may name the chat by phone number or by LID, whichever way we asked.
+        const contactId =
+            this.watched.get(jid) ??
+            (await resolveContactId(jid, undefined, (lid) => socket.signalRepository.lidMapping.getPNForLID(lid)));
+        const state = Object.values(update.presences)[0]?.lastKnownPresence;
+        if (contactId === null || state === undefined) return;
+        const typing = state === 'composing' || state === 'recording';
+        this.touchOnline(this.watchMs); // or we'd miss them stopping, or starting again
+        for (const handler of this.typingHandlers) {
+            try {
+                handler({ contactId, typing });
+            } catch (error) {
+                this.logger.error('Typing handler failed', error);
+            }
+        }
+    }
+
     private scheduleReconnect(error: unknown): void {
         this.attempt++;
         const delay = backoffDelay(this.attempt, this.backoff, this.rng);
@@ -323,7 +375,7 @@ export class WhatsAppTransport implements MessagingTransport {
         for (const id of [...this.typing.keys()]) this.stopTypingTimer(id);
         if (this.onlineTimer) this.scheduler.clearTimeout(this.onlineTimer);
         this.onlineTimer = null;
-        this.online = false;
+        this.setOffline();
         this.connected = false;
         const socket = this.socket;
         this.socket = null;
@@ -374,8 +426,17 @@ export class WhatsAppTransport implements MessagingTransport {
         this.touchOnline();
     }
 
-    private touchOnline(): void {
+    private setOffline(): void {
+        this.online = false;
+        this.onlineUntil = 0;
+        this.watched.clear();
+    }
+
+    /** Stay online for the usual while, or `atLeastMs` if that's longer. */
+    private touchOnline(atLeastMs = 0): void {
         if (!this.online || this.options.settings().markOnlineOnConnect) return;
+        const now = this.scheduler.now();
+        this.onlineUntil = Math.max(this.onlineUntil, now + Math.max(this.onlineLingerMs, atLeastMs));
         if (this.onlineTimer) this.scheduler.clearTimeout(this.onlineTimer);
         this.onlineTimer = this.scheduler.setTimeout(() => {
             this.onlineTimer = null;
@@ -384,9 +445,9 @@ export class WhatsAppTransport implements MessagingTransport {
                 return;
             }
             const socket = this.socket;
-            this.online = false;
+            this.setOffline();
             if (socket && this.connected) void this.safely('going offline', () => socket.sendPresenceUpdate('unavailable'));
-        }, this.onlineLingerMs);
+        }, this.onlineUntil - now);
     }
 
     private rememberSent(id: string, message: proto.IMessage): void {

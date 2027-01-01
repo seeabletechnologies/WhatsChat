@@ -153,6 +153,7 @@ export class SettingsPanel {
         this.input('[data-setting="restorePreviousChat"]').checked = config['sillytavern']['restorePreviousChat'];
         this.input('[data-setting="neutraliseMacros"]').checked = config['inbound']['neutraliseMacros'];
         this.input('[data-setting="mediaPlaceholders"]').checked = config['inbound']['mediaPlaceholders'];
+        this.input('[data-setting="waitWhileTyping"]').checked = config['inbound']['waitWhileTyping'];
         this.input('[data-setting="markOnlineOnConnect"]').checked = config['whatsapp']['markOnlineOnConnect'];
         this.input('[data-setting="quietSeconds"]').value = String(config['inbound']['quietMs'] / 1000);
         this.input('[data-setting="backgroundEnabled"]').checked = config['background']['enabled'];
@@ -313,6 +314,7 @@ export class SettingsPanel {
             ...config['inbound'],
             neutraliseMacros: this.input('[data-setting="neutraliseMacros"]').checked,
             mediaPlaceholders: this.input('[data-setting="mediaPlaceholders"]').checked,
+            waitWhileTyping: this.input('[data-setting="waitWhileTyping"]').checked,
             quietMs: Math.round(quiet * 1000),
         };
         config['whatsapp'] = {

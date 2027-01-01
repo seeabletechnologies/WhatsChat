@@ -144,6 +144,7 @@ You can change the daily number, the quiet hours and when it stops in the panel.
 ## How it behaves
 
 - **Quick messages are grouped.** People often send a thought as several quick messages. WhatsChat waits until they stop for a few seconds (6 by default), then hands them to the character as one message.
+- **It waits while they're typing.** Their messages aren't handed over until they've finished, and if they start typing before the character's texts have gone out, those wait too. It never waits more than 5 minutes. WhatsApp only reports typing to numbers that appear online, so yours shows as online for about 20 seconds after each message. You can turn this off.
 - **One conversation at a time.** SillyTavern has a single open chat, so if several people write at once they're answered in turn.
 - **Your chat comes back.** After replying, WhatsChat returns SillyTavern to the chat you were on. You can turn this off. If you're in the middle of generating something yourself, it waits for you to finish first.
 - **Nothing is "seen" until SillyTavern picks it up.** If no SillyTavern tab is open, messages wait unread. When you open a tab they're answered, unless they're over 12 hours old.

@@ -179,3 +179,12 @@ Requested so characters can start conversations. Decided with the user: all thre
   - Ordinary replies, both ways, also worked on 1.20.2.
 - **SillyTavern 1.19:** not run there. Its source has the same functions, and the code paths used are identical.
 - **Not verified here:** how well real AI models judge when to text, and anything against WhatsApp's real servers.
+
+## 10. Waiting while they're typing (added after v1)
+
+- **Inbound:** the debouncer keeps a batch open while the contact types and restarts the quiet period when they stop. Once typing has been seen, the overall limit is 5 minutes instead of `maxWaitMs`, which is meant for when we can't tell.
+- **Outbound:** send and typing tasks yield while the contact types. Our "typing…" is hidden meanwhile. When they stop, the reply resumes after 1.5–4 s and later tasks move back by as long as they waited, so it doesn't arrive in a burst. Waits for one reply add up to 5 minutes at most. Shutdown sends held replies straight away.
+- **WhatsApp:** typing notices only arrive while we're marked online and subscribed to that chat (documented by whatsmeow; Baileys has `presenceSubscribe`). The transport goes online and subscribes when a message arrives and when one is marked read, and re-subscribes after going offline. A missing "stopped" notice expires after 25 s.
+- **If notices never arrive**, everything behaves as it did before.
+- **Setting:** `inbound.waitWhileTyping`, on by default.
+- **Verified in real SillyTavern 1.20.2** with a stand-in for WhatsApp. **Not verified here:** that WhatsApp's real servers deliver the notices. See `docs/manual-test.md`.

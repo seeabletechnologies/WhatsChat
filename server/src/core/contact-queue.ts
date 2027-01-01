@@ -1,4 +1,5 @@
 import type { Logger } from '../util/logger.js';
+import { MAX_TYPING_WAIT_MS } from './contact-typing.js';
 import type { Scheduler, TimerHandle } from './scheduler.js';
 
 export interface TimedTask {
@@ -9,6 +10,8 @@ export interface TimedTask {
     readonly essential: boolean;
     /** Groups tasks (e.g. by batch id) for selective cancellation. */
     readonly tag: string;
+    /** Waits while the lane is on hold, i.e. while the contact is typing. */
+    readonly yields?: boolean;
     readonly run: () => Promise<void>;
 }
 
@@ -16,6 +19,10 @@ interface Lane {
     tasks: TimedTask[];
     timer: TimerHandle | null;
     running: boolean;
+    /** When a yielding task first had to wait. Kept until one runs, so waits add up to a limit. */
+    heldSince: number | null;
+    /** After a hold, don't carry on before this. */
+    notBefore: number;
 }
 
 /**
@@ -23,9 +30,13 @@ interface Lane {
  * each no earlier than its `at`; different contacts' lanes run independently.
  * If a task fails, the rest of the tasks with the same tag are dropped, so a contact never
  * gets the tail of a reply whose middle failed.
+ *
+ * A lane can be put on hold while the contact is typing. Afterwards the remaining tasks move
+ * back by as long as they waited, so a reply keeps its rhythm instead of arriving in a burst.
  */
 export class ContactQueue {
     private readonly lanes = new Map<string, Lane>();
+    private readonly held = new Set<string>();
     private readonly idleWaiters = new Set<() => void>();
     private flushing = false;
     private closed = false;
@@ -40,10 +51,24 @@ export class ContactQueue {
             this.logger.warn(`Ignoring ${String(tasks.length)} task(s) for ${key}: the queue is shut down`);
             return;
         }
-        const lane = this.lanes.get(key) ?? { tasks: [], timer: null, running: false };
+        const lane = this.lanes.get(key) ?? { tasks: [], timer: null, running: false, heldSince: null, notBefore: 0 };
         lane.tasks.push(...tasks);
         this.lanes.set(key, lane);
         this.pump(key, lane);
+    }
+
+    /** Make yielding tasks for `key` wait until release(), or until they've waited too long. */
+    hold(key: string): void {
+        this.held.add(key);
+        this.repump(key);
+    }
+
+    /** Let them carry on, `leadMs` from now at the earliest. */
+    release(key: string, leadMs: number): void {
+        if (!this.held.delete(key)) return;
+        const lane = this.lanes.get(key);
+        if (lane?.tasks[0]?.yields) lane.notBefore = this.scheduler.now() + leadMs;
+        this.repump(key);
     }
 
     /** Cancel pending tasks for `key` (all, or those matching `predicate`). A running task finishes. */
@@ -114,7 +139,15 @@ export class ContactQueue {
             this.removeIfIdle(key, lane);
             return;
         }
-        const delay = this.flushing ? 0 : next.at - this.scheduler.now();
+        const now = this.scheduler.now();
+        let delay = 0;
+        if (!this.flushing) {
+            if (next.yields && this.held.has(key)) {
+                lane.heldSince ??= now;
+                delay = lane.heldSince + MAX_TYPING_WAIT_MS - now;
+            }
+            if (delay <= 0) delay = Math.max(next.at, lane.notBefore) - now;
+        }
         if (delay > 0) {
             lane.timer = this.scheduler.setTimeout(() => {
                 lane.timer = null;
@@ -123,6 +156,12 @@ export class ContactQueue {
             return;
         }
         lane.tasks.shift();
+        if (next.yields && lane.heldSince !== null) {
+            const late = Math.max(0, now - next.at);
+            lane.tasks = lane.tasks.map((task) => ({ ...task, at: task.at + late }));
+            if (!this.held.has(key)) lane.heldSince = null;
+        }
+        lane.notBefore = 0;
         lane.running = true;
         void this.execute(key, lane, next);
     }
@@ -141,6 +180,13 @@ export class ContactQueue {
             lane.running = false;
             this.pump(key, lane);
         }
+    }
+
+    private repump(key: string): void {
+        const lane = this.lanes.get(key);
+        if (!lane) return;
+        this.clearTimer(lane);
+        this.pump(key, lane);
     }
 
     private clearTimer(lane: Lane): void {

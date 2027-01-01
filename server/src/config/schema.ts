@@ -94,6 +94,8 @@ export const configSchema = z
                 maxMessages: z.number().int().min(1).max(100).default(10),
                 mediaPlaceholders: z.boolean().default(true),
                 neutraliseMacros: z.boolean().default(true),
+                /** Hold both sides' messages while the contact is typing. */
+                waitWhileTyping: z.boolean().default(true),
             })
             .prefault({}),
         cleaner: z

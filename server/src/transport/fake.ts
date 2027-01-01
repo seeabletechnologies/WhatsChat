@@ -1,4 +1,5 @@
 import type {
+    ContactTypingEvent,
     InboundMessage,
     MessageRef,
     MessagingTransport,
@@ -20,6 +21,9 @@ export class FakeTransport implements MessagingTransport {
     private status: TransportStatus = { state: 'disabled' };
     private readonly messageHandlers = new Set<(message: InboundMessage) => void>();
     private readonly statusHandlers = new Set<(status: TransportStatus) => void>();
+    private readonly typingHandlers = new Set<(event: ContactTypingEvent) => void>();
+    /** Contacts watchTyping was called for, in order. */
+    readonly watched: string[] = [];
     private readonly sendFailures: Error[] = [];
     /** When set, markRead and setTyping reject with this error. */
     presenceError: Error | null = null;
@@ -72,6 +76,17 @@ export class FakeTransport implements MessagingTransport {
         return Promise.resolve();
     }
 
+    watchTyping(contactId: string): Promise<void> {
+        if (this.presenceError) return Promise.reject(this.presenceError);
+        this.watched.push(contactId);
+        return Promise.resolve();
+    }
+
+    onTyping(handler: (event: ContactTypingEvent) => void): () => void {
+        this.typingHandlers.add(handler);
+        return () => this.typingHandlers.delete(handler);
+    }
+
     getStatus(): TransportStatus {
         return this.status;
     }
@@ -92,6 +107,11 @@ export class FakeTransport implements MessagingTransport {
         };
         for (const handler of this.messageHandlers) handler(message);
         return message;
+    }
+
+    /** Simulate the contact starting or stopping typing. */
+    contactTyping(contactId: string, typing: boolean): void {
+        for (const handler of this.typingHandlers) handler({ contactId, typing });
     }
 
     setStatus(status: TransportStatus): void {

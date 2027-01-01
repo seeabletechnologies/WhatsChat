@@ -32,6 +32,12 @@ Before starting: SillyTavern is running with a working AI connection, WhatsChat 
 - [ ] A little while after the reply, the spare number stops showing as "online".
 - [ ] In SillyTavern, open the prompt inspector for that reply (or the console). The texting instruction was included. Then generate a normal reply in some other chat: the instruction is **not** there.
 
+## Waiting while they're typing
+
+- [ ] From the contact's phone, send a message, then straight away start typing another and keep going for 20 seconds or so. The first message isn't read or answered until you send the second. Both are answered together.
+- [ ] Send a message, and when "typing…" appears, start typing yourself. The character's "typing…" goes away and nothing arrives. Delete what you typed: a few seconds later its reply comes.
+- [ ] If it doesn't wait, check whether the character's number shows as online just after you send a message. If it doesn't, start SillyTavern with `WHATSCHAT_DEBUG=1` and look for "Could not watch for typing".
+
 ## Edge cases
 
 - [ ] Close every SillyTavern tab and send a message. No blue ticks appear. Open SillyTavern: the message is then read and answered.

@@ -1,4 +1,5 @@
 import type { Logger } from '../util/logger.js';
+import { MAX_TYPING_WAIT_MS } from './contact-typing.js';
 import type { Scheduler, TimerHandle } from './scheduler.js';
 
 export interface DebounceOptions {
@@ -10,16 +11,30 @@ export interface DebounceOptions {
     maxMessages: number;
 }
 
-interface Pending<T> {
-    items: T[];
+interface Timing {
     firstAt: number;
     lastAt: number;
+    /** They're typing another message. */
+    typing: boolean;
+    /** When they last stopped typing during this batch, if we've seen them type. */
+    typingEndedAt: number | null;
+}
+
+interface Pending<T> extends Timing {
+    items: T[];
     timer: TimerHandle | null;
 }
 
-/** When a pending batch should close. Pure. */
-export function closeAt(pending: { firstAt: number; lastAt: number }, options: DebounceOptions): number {
-    return Math.min(pending.lastAt + options.quietMs, pending.firstAt + options.maxWaitMs);
+/**
+ * When a pending batch should close. Pure. While they're typing it stays open, and the quiet
+ * period starts again when they stop. Seeing them type also allows a longer wait overall:
+ * maxWaitMs is for when we can't tell.
+ */
+export function closeAt(pending: Timing, options: DebounceOptions): number {
+    const sawTyping = pending.typing || pending.typingEndedAt !== null;
+    const limit = pending.firstAt + (sawTyping ? Math.max(options.maxWaitMs, MAX_TYPING_WAIT_MS) : options.maxWaitMs);
+    if (pending.typing) return limit;
+    return Math.min(Math.max(pending.lastAt, pending.typingEndedAt ?? 0) + options.quietMs, limit);
 }
 
 /**
@@ -39,20 +54,22 @@ export class Debouncer<T> {
     push(key: string, item: T): void {
         const now = this.scheduler.now();
         const existing = this.pending.get(key);
-        const pending = existing ?? { items: [], firstAt: now, lastAt: now, timer: null };
+        const pending = existing ?? { items: [], firstAt: now, lastAt: now, typing: false, typingEndedAt: null, timer: null };
         pending.items.push(item);
         pending.lastAt = now;
         this.pending.set(key, pending);
 
-        const options = this.options();
-        if (pending.items.length >= options.maxMessages) {
-            this.flush(key);
-            return;
-        }
-        if (pending.timer) this.scheduler.clearTimeout(pending.timer);
-        pending.timer = this.scheduler.setTimeout(() => {
-            this.flush(key);
-        }, closeAt(pending, options) - now);
+        if (pending.items.length >= this.options().maxMessages) this.flush(key);
+        else this.reschedule(key, pending);
+    }
+
+    /** They started or stopped typing. Only matters while a batch is open. */
+    setTyping(key: string, typing: boolean): void {
+        const pending = this.pending.get(key);
+        if (!pending) return;
+        pending.typing = typing;
+        if (!typing) pending.typingEndedAt = this.scheduler.now();
+        this.reschedule(key, pending);
     }
 
     /** Close the batch for `key` now. */
@@ -77,6 +94,13 @@ export class Debouncer<T> {
 
     get size(): number {
         return this.pending.size;
+    }
+
+    private reschedule(key: string, pending: Pending<T>): void {
+        if (pending.timer) this.scheduler.clearTimeout(pending.timer);
+        pending.timer = this.scheduler.setTimeout(() => {
+            this.flush(key);
+        }, closeAt(pending, this.options()) - this.scheduler.now());
     }
 
     private take(key: string): Pending<T> | undefined {
