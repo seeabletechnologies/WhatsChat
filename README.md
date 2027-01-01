@@ -52,12 +52,14 @@ The console should show `[WhatsChat] Loaded.`
 
 ### Updating
 
-Pull and rebuild both copies, then restart SillyTavern:
+WhatsChat doesn't update itself. Pull and rebuild both copies, then restart SillyTavern and refresh the page:
 
 ```sh
 cd SillyTavern/plugins/whatschat && git pull && npm ci && npm run build
 cd SillyTavern/data/default-user/extensions/WhatsChat && git pull   # or use the Extensions menu's update button
 ```
+
+To check it worked, the version under Extensions → Manage extensions should match the one in `manifest.json` on GitHub.
 
 If you use background replies, also run `npm run browser:install` again in `plugins/whatschat`. An update may need a newer browser, and the panel will tell you if it does.
 

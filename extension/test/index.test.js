@@ -1,6 +1,7 @@
 // @ts-check
 import { describe, expect, it } from 'vitest';
 import manifest from '../../manifest.json' with { type: 'json' };
+import packageJson from '../../package.json' with { type: 'json' };
 import { onActivate } from '../index.js';
 
 describe('extension entry point', () => {
@@ -8,5 +9,9 @@ describe('extension entry point', () => {
         expect(manifest.hooks.activate).toBe('onActivate');
         expect(manifest.js).toBe('extension/index.js');
         expect(typeof onActivate).toBe('function');
+    });
+
+    it('has the same version in manifest.json and package.json', () => {
+        expect(manifest.version).toBe(packageJson.version);
     });
 });
