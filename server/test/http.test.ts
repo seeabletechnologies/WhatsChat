@@ -9,6 +9,7 @@ import type { BrowserSession, Launcher } from '../src/background/session.js';
 import { createPlugin, type PluginHandle } from '../src/plugin.js';
 import { FakeTransport } from '../src/transport/fake.js';
 import { silentLogger } from '../src/util/logger.js';
+import { VERSION } from '../src/version.js';
 import { SseClient } from './sse-client.js';
 
 const ALICE = '+447700900123';
@@ -91,6 +92,7 @@ describe('HTTP API', () => {
     it('serves status', async () => {
         const { status, json } = await api('GET', '/status');
         expect(status).toBe(200);
+        expect(json).toMatchObject({ version: VERSION });
         expect(json).toMatchObject({ enabled: true, transportKind: 'fake', transport: { state: 'connected' } });
     });
 

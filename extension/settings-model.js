@@ -4,6 +4,8 @@
  * config and the form. No DOM, no SillyTavern.
  */
 
+import { VERSION } from './version.js';
+
 /**
  * @typedef {import('./api-client.js').BridgeStatus} BridgeStatus
  * @typedef {import('./api-client.js').BackgroundStatus} BackgroundStatus
@@ -56,6 +58,25 @@ export function describeStatus(status) {
         case 'disabled':
             return { text: status.enabled ? 'Starting\u2026' : 'Off', tone: 'off' };
     }
+}
+
+/**
+ * What to do if the server part is a different version from this panel, or "" if they match.
+ * @param {string | undefined} server
+ */
+export function describeVersionProblem(server) {
+    if (server === VERSION) return '';
+    if (server && server.localeCompare(VERSION, 'en', { numeric: true }) > 0) {
+        return (
+            `The server part is version ${server}, but this panel is ${VERSION}. Your settings are safe and will show here ` +
+            'once they match. Update WhatsChat under Extensions \u2192 Manage extensions, then refresh this page.'
+        );
+    }
+    return (
+        `This panel is version ${VERSION}, but the server part is ${server ?? 'older'}. Your settings are safe and will show ` +
+        'here once they match. In SillyTavern\u2019s plugins/whatschat folder, run "git pull && npm ci && npm run build", ' +
+        'then restart SillyTavern.'
+    );
 }
 
 /**

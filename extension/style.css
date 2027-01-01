@@ -89,6 +89,23 @@
     gap: 4px 8px;
 }
 
+.whatschat-timing label {
+    min-width: 0;
+}
+
+.whatschat-timing input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+}
+
+/* iPhones ignore the width of time fields otherwise, and they run off the edge. */
+.whatschat-timing input[type='time'] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: 2.2em;
+}
+
 .whatschat-errors {
     color: var(--warning, #d64545);
 }

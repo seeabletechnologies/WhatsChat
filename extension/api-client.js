@@ -57,6 +57,7 @@ export const API_BASE = '/api/plugins/whatschat';
 
 /**
  * @typedef {object} BridgeStatus
+ * @property {string} [version] Missing from versions before 0.2.1
  * @property {boolean} enabled
  * @property {string} transportKind
  * @property {TransportStatus} transport

@@ -6,11 +6,13 @@ import {
     describeProactive,
     describeStatus,
     describeTryProblem,
+    describeVersionProblem,
     emptyContact,
     formToContact,
     formToOverrides,
     overridesToForm,
 } from '../settings-model.js';
+import { VERSION } from '../version.js';
 
 /** @param {any} transport @param {boolean} [enabled] */
 const status = (transport, enabled = true) => ({ enabled, transportKind: 'whatsapp', transport, pendingBatches: 0, queuedTasks: 0 });
@@ -24,6 +26,16 @@ describe('describeStatus', () => {
         [status({ state: 'error', error: 'Another session took over' }), 'Another session took over', 'error'],
     ])('describes %j', (input, text, tone) => {
         expect(describeStatus(/** @type {any} */ (input))).toEqual({ text, tone });
+    });
+});
+
+describe('describeVersionProblem', () => {
+    it('says which half to update', () => {
+        expect(describeVersionProblem(VERSION)).toBe('');
+        expect(describeVersionProblem(undefined)).toMatch(/server part is older.*npm run build/);
+        expect(describeVersionProblem('0.0.9')).toMatch(/server part is 0\.0\.9.*npm run build/);
+        expect(describeVersionProblem('99.0.0')).toMatch(/Manage extensions, then refresh/);
+        expect(describeVersionProblem(VERSION.replace(/\d+$/, '10'))).toMatch(/Manage extensions/); // 10 is after 9
     });
 });
 

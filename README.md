@@ -59,7 +59,7 @@ cd SillyTavern/plugins/whatschat && git pull && npm ci && npm run build
 cd SillyTavern/data/default-user/extensions/WhatsChat && git pull   # or use the Extensions menu's update button
 ```
 
-To check it worked, the version under Extensions → Manage extensions should match the one in `manifest.json` on GitHub.
+To check it worked, the version under Extensions → Manage extensions should match the one in `manifest.json` on GitHub. If only one of the two copies was updated, the panel says which one is behind and hides your settings until they match.
 
 If you use background replies, also run `npm run browser:install` again in `plugins/whatschat`. An update may need a newer browser, and the panel will tell you if it does.
 

@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import manifest from '../../manifest.json' with { type: 'json' };
 import packageJson from '../../package.json' with { type: 'json' };
+import { VERSION as SERVER_VERSION } from '../../server/src/version.js';
 import { onActivate } from '../index.js';
+import { VERSION } from '../version.js';
 
 describe('extension entry point', () => {
     it('exports the activate hook named in manifest.json', () => {
@@ -11,7 +13,7 @@ describe('extension entry point', () => {
         expect(typeof onActivate).toBe('function');
     });
 
-    it('has the same version in manifest.json and package.json', () => {
-        expect(manifest.version).toBe(packageJson.version);
+    it('has the same version everywhere it is written', () => {
+        expect([manifest.version, VERSION, SERVER_VERSION]).toEqual(Array(3).fill(packageJson.version));
     });
 });

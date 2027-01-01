@@ -48,6 +48,7 @@ export class SettingsPanel {
         this.shownPairingCode = null;
         /** @type {import('./api-client.js').ProactiveStatus[]} */
         this.proactive = [];
+        this.versionProblem = '';
     }
 
     /** @param {HTMLElement} container */
@@ -76,6 +77,17 @@ export class SettingsPanel {
         const notice = this.el('[data-role="notice"]');
         notice.textContent = message;
         notice.hidden = message === '';
+    }
+
+    /**
+     * Hide the settings while this panel and the server part are different versions. A form that
+     * is only partly filled in must not be saved: it would overwrite what it couldn't show.
+     * @param {string} problem What to do about it, or "" if there's no problem
+     */
+    setVersionProblem(problem) {
+        this.versionProblem = problem;
+        this.showNotice(problem);
+        this.el('[data-role="form"]').hidden = problem !== '' || !this.config;
     }
 
     /** @param {BridgeStatus} status */
@@ -136,9 +148,10 @@ export class SettingsPanel {
      */
     showConfig(config) {
         this.latest = config;
-        if (this.dirty && this.config) return;
-        this.config = config;
+        if (this.versionProblem || (this.dirty && this.config)) return;
         this.fillForm(config);
+        this.config = config; // only now is it safe to save
+        this.el('[data-role="form"]').hidden = false;
     }
 
     // ---- form ----
@@ -271,7 +284,7 @@ export class SettingsPanel {
 
     async save() {
         const base = this.config;
-        if (!base) return;
+        if (!base || this.versionProblem) return;
         const rows = this.readContacts();
         /** @type {Record<string, string>} */
         const timingForm = {};

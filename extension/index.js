@@ -10,6 +10,7 @@
 
 import { ApiClient } from './api-client.js';
 import { BatchProcessor } from './batch-processor.js';
+import { describeVersionProblem } from './settings-model.js';
 import { SettingsPanel } from './settings-ui.js';
 import { createBridge } from './st-bridge.js';
 import { isBackgroundWorker, startWorker } from './worker.js';
@@ -55,10 +56,13 @@ export async function onActivate() {
     const refresh = async () => {
         try {
             config = await api.getConfig();
+            const status = await api.status();
+            const problem = describeVersionProblem(status.version);
+            panel.setVersionProblem(problem);
+            await panel.showStatus(status);
+            if (problem) return;
             panel.showConfig(/** @type {Record<string, any>} */ (config));
-            await panel.showStatus(await api.status());
             await panel.showLogin(await api.getLogin());
-            panel.showNotice('');
         } catch (error) {
             panel.showNotice(
                 "The WhatsChat server plugin isn't running. Put it in SillyTavern's plugins folder, set " +

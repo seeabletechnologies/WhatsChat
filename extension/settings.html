@@ -23,119 +23,121 @@
                 <div class="menu_button" data-action="logout" title="Unlink this computer from the WhatsApp account">Log out of WhatsApp</div>
             </div>
 
-            <hr>
-            <h4>Contacts</h4>
-            <small>Only these people can talk to your characters. Everyone else is ignored. Use the full number with the country code, e.g. +44 7700 900123.</small>
-            <div class="whatschat-contacts" data-role="contacts"></div>
-            <div class="menu_button" data-action="add-contact"><i class="fa-solid fa-plus"></i> Add contact</div>
+            <div data-role="form" hidden>
+                <hr>
+                <h4>Contacts</h4>
+                <small>Only these people can talk to your characters. Everyone else is ignored. Use the full number with the country code, e.g. +44 7700 900123.</small>
+                <div class="whatschat-contacts" data-role="contacts"></div>
+                <div class="menu_button" data-action="add-contact"><i class="fa-solid fa-plus"></i> Add contact</div>
 
-            <hr>
-            <h4>Realistic texting</h4>
-            <label>
-                <span>Default texting style</span>
-                <select class="text_pole" data-setting="preset"></select>
-            </label>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="injectNote">
-                <span>Tell the character it's texting (instruction added while it writes a WhatsApp reply)</span>
-            </label>
-            <textarea class="text_pole" rows="3" data-setting="note"></textarea>
-            <details>
-                <summary>Fine-tune timing (leave blank to use the style's own)</summary>
-                <div class="whatschat-timing" data-role="timing"></div>
-            </details>
-
-            <hr>
-            <h4>Texting first</h4>
-            <small>Tick "Can text first" on a contact above. Now and then the character is asked whether it would text them, and it can decide not to. It only ever texts people who have already messaged.</small>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="followUps">
-                <span>Follow up on things they mentioned ("how did the exam go?")</span>
-            </label>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="dailyMoments">
-                <span>Good morning and good night, some days</span>
-            </label>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="checkIns">
-                <span>Check in when it's been quiet for a while</span>
-            </label>
-            <div class="whatschat-timing">
-                <label><span>At most this many a day, per person</span><input class="text_pole" type="number" min="1" max="10" step="1" data-setting="maxPerDay"></label>
-                <label><span>Stop after this many are ignored</span><input class="text_pole" type="number" min="1" max="5" step="1" data-setting="stopAfterUnanswered"></label>
-                <label><span>Never between</span><input class="text_pole" type="time" data-setting="quietStart"></label>
-                <label><span>and</span><input class="text_pole" type="time" data-setting="quietEnd"></label>
-                <label><span>Your time zone</span><input class="text_pole" list="whatschat-time-zones" data-setting="timeZone"></label>
-            </div>
-            <datalist id="whatschat-time-zones" data-role="time-zones"></datalist>
-
-            <hr>
-            <h4>Background replies</h4>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="backgroundEnabled">
-                <span>Reply even when no SillyTavern tab is open (runs a hidden copy of SillyTavern on the server)</span>
-            </label>
-            <div class="whatschat-status">
-                <span class="whatschat-dot" data-role="background-dot"></span>
-                <span data-role="background-text">Off</span>
-                <div class="menu_button" data-action="restart-background" title="Start the hidden copy again now" hidden>Try again</div>
-            </div>
-            <small>Needs Chromium installed on the server, once. The README explains how.</small>
-            <details>
-                <summary>SillyTavern login and advanced options</summary>
-                <small>Only needed if SillyTavern asks for a username and password.</small>
+                <hr>
+                <h4>Realistic texting</h4>
                 <label>
-                    <span>Username</span>
-                    <input class="text_pole" data-role="login-username" autocomplete="off">
+                    <span>Default texting style</span>
+                    <select class="text_pole" data-setting="preset"></select>
                 </label>
-                <label>
-                    <span>Password</span>
-                    <input class="text_pole" type="password" data-role="login-password" autocomplete="new-password">
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="injectNote">
+                    <span>Tell the character it's texting (instruction added while it writes a WhatsApp reply)</span>
                 </label>
-                <div class="flex-container">
-                    <div class="menu_button" data-action="save-login">Save login</div>
+                <textarea class="text_pole" rows="3" data-setting="note"></textarea>
+                <details>
+                    <summary>Fine-tune timing (leave blank to use the style's own)</summary>
+                    <div class="whatschat-timing" data-role="timing"></div>
+                </details>
+
+                <hr>
+                <h4>Texting first</h4>
+                <small>Tick "Can text first" on a contact above. Now and then the character is asked whether it would text them, and it can decide not to. It only ever texts people who have already messaged.</small>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="followUps">
+                    <span>Follow up on things they mentioned ("how did the exam go?")</span>
+                </label>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="dailyMoments">
+                    <span>Good morning and good night, some days</span>
+                </label>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="checkIns">
+                    <span>Check in when it's been quiet for a while</span>
+                </label>
+                <div class="whatschat-timing">
+                    <label><span>At most this many a day, per person</span><input class="text_pole" type="number" min="1" max="10" step="1" data-setting="maxPerDay"></label>
+                    <label><span>Stop after this many are ignored</span><input class="text_pole" type="number" min="1" max="5" step="1" data-setting="stopAfterUnanswered"></label>
+                    <label><span>Never between</span><input class="text_pole" type="time" data-setting="quietStart"></label>
+                    <label><span>and</span><input class="text_pole" type="time" data-setting="quietEnd"></label>
+                    <label><span>Your time zone</span><input class="text_pole" list="whatschat-time-zones" data-setting="timeZone"></label>
                 </div>
-                <label>
-                    <span>Chrome or Chromium to use (leave blank for the one installed for WhatsChat)</span>
-                    <input class="text_pole" data-setting="backgroundExecutablePath" placeholder="/usr/bin/chromium">
+                <datalist id="whatschat-time-zones" data-role="time-zones"></datalist>
+
+                <hr>
+                <h4>Background replies</h4>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="backgroundEnabled">
+                    <span>Reply even when no SillyTavern tab is open (runs a hidden copy of SillyTavern on the server)</span>
+                </label>
+                <div class="whatschat-status">
+                    <span class="whatschat-dot" data-role="background-dot"></span>
+                    <span data-role="background-text">Off</span>
+                    <div class="menu_button" data-action="restart-background" title="Start the hidden copy again now" hidden>Try again</div>
+                </div>
+                <small>Needs Chromium installed on the server, once. The README explains how.</small>
+                <details>
+                    <summary>SillyTavern login and advanced options</summary>
+                    <small>Only needed if SillyTavern asks for a username and password.</small>
+                    <label>
+                        <span>Username</span>
+                        <input class="text_pole" data-role="login-username" autocomplete="off">
+                    </label>
+                    <label>
+                        <span>Password</span>
+                        <input class="text_pole" type="password" data-role="login-password" autocomplete="new-password">
+                    </label>
+                    <div class="flex-container">
+                        <div class="menu_button" data-action="save-login">Save login</div>
+                    </div>
+                    <label>
+                        <span>Chrome or Chromium to use (leave blank for the one installed for WhatsChat)</span>
+                        <input class="text_pole" data-setting="backgroundExecutablePath" placeholder="/usr/bin/chromium">
+                    </label>
+                    <label>
+                        <span>SillyTavern's address on the server (leave blank to detect it)</span>
+                        <input class="text_pole" data-setting="backgroundUrl" placeholder="http://127.0.0.1:8000/">
+                    </label>
+                </details>
+
+                <hr>
+                <h4>Options</h4>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="restorePreviousChat">
+                    <span>Go back to the chat I was on after replying</span>
+                </label>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="neutraliseMacros">
+                    <span>Don't expand {{shortcodes}} that contacts type</span>
+                </label>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="mediaPlaceholders">
+                    <span>Tell the character when a photo, voice note etc. arrives</span>
+                </label>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="markOnlineOnConnect">
+                    <span>Always appear online (stops notifications on the phone)</span>
                 </label>
                 <label>
-                    <span>SillyTavern's address on the server (leave blank to detect it)</span>
-                    <input class="text_pole" data-setting="backgroundUrl" placeholder="http://127.0.0.1:8000/">
+                    <span>Wait this many seconds for more messages before replying</span>
+                    <input class="text_pole" type="number" min="0" max="300" step="1" data-setting="quietSeconds">
                 </label>
-            </details>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="waitWhileTyping">
+                    <span>Wait while they're typing. Your number shows as online for a little while after each message, because WhatsApp only reports typing then.</span>
+                </label>
 
-            <hr>
-            <h4>Options</h4>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="restorePreviousChat">
-                <span>Go back to the chat I was on after replying</span>
-            </label>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="neutraliseMacros">
-                <span>Don't expand {{shortcodes}} that contacts type</span>
-            </label>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="mediaPlaceholders">
-                <span>Tell the character when a photo, voice note etc. arrives</span>
-            </label>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="markOnlineOnConnect">
-                <span>Always appear online (stops notifications on the phone)</span>
-            </label>
-            <label>
-                <span>Wait this many seconds for more messages before replying</span>
-                <input class="text_pole" type="number" min="0" max="300" step="1" data-setting="quietSeconds">
-            </label>
-            <label class="checkbox_label">
-                <input type="checkbox" data-setting="waitWhileTyping">
-                <span>Wait while they're typing. Your number shows as online for a little while after each message, because WhatsApp only reports typing then.</span>
-            </label>
-
-            <div class="flex-container">
-                <div class="menu_button" data-action="save"><i class="fa-solid fa-floppy-disk"></i> Save</div>
+                <div class="flex-container">
+                    <div class="menu_button" data-action="save"><i class="fa-solid fa-floppy-disk"></i> Save</div>
+                </div>
+                <div class="whatschat-errors" data-role="errors"></div>
             </div>
-            <div class="whatschat-errors" data-role="errors"></div>
         </div>
     </div>
 

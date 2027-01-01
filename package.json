@@ -1,6 +1,6 @@
 {
   "name": "whatschat",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "SillyTavern add-on: chat with your SillyTavern characters over WhatsApp.",
   "private": true,
   "license": "AGPL-3.0-only",

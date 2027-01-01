@@ -6,6 +6,7 @@ import type { ConfigStore } from '../config/store.js';
 import type { BridgeEvent, BridgeService, BridgeStatus } from '../core/bridge-service.js';
 import type { ProactiveStatus, TryResult } from '../core/proactive.js';
 import type { Logger } from '../util/logger.js';
+import { VERSION } from '../version.js';
 import type { ClientRole, SseHub } from './sse.js';
 
 /** What the routes need from background mode. */
@@ -36,7 +37,7 @@ export interface RouteDeps {
     proactive: ProactiveControl;
 }
 
-export type FullStatus = BridgeStatus & { background: BackgroundStatus; proactive: ProactiveStatus[] };
+export type FullStatus = BridgeStatus & { version: string; background: BackgroundStatus; proactive: ProactiveStatus[] };
 
 const clientIdSchema = z.string().min(1).max(100);
 const claimBody = z.object({ clientId: clientIdSchema });
@@ -210,7 +211,12 @@ export function registerRoutes(router: Router, deps: RouteDeps): void {
 }
 
 export function fullStatus(deps: RouteDeps): FullStatus {
-    return { ...deps.service.status(), background: deps.background.status(), proactive: deps.proactive.status() };
+    return {
+        ...deps.service.status(),
+        version: VERSION,
+        background: deps.background.status(),
+        proactive: deps.proactive.status(),
+    };
 }
 
 const isWorker = (role: ClientRole): boolean => role === 'worker';

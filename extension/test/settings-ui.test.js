@@ -244,6 +244,32 @@ describe('SettingsPanel', () => {
         expect(api.tryTextingFirst).toHaveBeenCalledWith('+447700900123');
     });
 
+    it('hides the settings and will not save while the server part is another version', async () => {
+        panel.setVersionProblem('Update the server part');
+        expect($('[data-role="notice"]').textContent).toBe('Update the server part');
+        expect($('[data-role="form"]').hidden).toBe(true);
+        $('[data-action="save"]').click();
+        await flush();
+        expect(api.saveConfig).not.toHaveBeenCalled();
+
+        panel.setVersionProblem('');
+        expect($('[data-role="notice"]').hidden).toBe(true);
+        expect($('[data-role="form"]').hidden).toBe(false);
+    });
+
+    it('never saves a form it could not fill in', async () => {
+        const older = /** @type {Record<string, any>} */ (structuredClone(CONFIG));
+        delete older['proactive'];
+        panel = new SettingsPanel({ api, bridge: fakeBridge().bridge });
+        container.replaceChildren();
+        await panel.mount(container);
+        expect(() => { panel.showConfig(older); }).toThrow();
+        $('[data-action="save"]').click();
+        await flush();
+        expect(api.saveConfig).not.toHaveBeenCalled();
+        expect($('[data-role="form"]').hidden).toBe(true);
+    });
+
     it('asks before logging out', async () => {
         vi.stubGlobal('confirm', vi.fn(() => false));
         $('[data-action="logout"]').click();
