@@ -6,6 +6,9 @@
  *
  * Some batches carry no message but a question for the character, such as whether it would text
  * first. Those are asked quietly; only an answer the server accepts goes into the chat.
+ *
+ * If the contact cut off the character's last reply, the chat is first corrected to show only
+ * what was actually sent.
  */
 
 /**
@@ -123,6 +126,7 @@ export class BatchProcessor {
             });
             chatFile = opened.chatFile;
             if (this.rereadChat) await this.bridge.reloadOpenChat();
+            if (batch.interrupted) await this.bridge.trimLastReply(batch.interrupted);
             const text = batch.prompt === null ? await this.writeReply(batch) : await this.askCharacter(batch.id, batch.prompt);
             if (text === null) return;
             const result = await this.api.reply(batch.id, {

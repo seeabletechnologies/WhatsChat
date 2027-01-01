@@ -1,6 +1,6 @@
 /**
  * Minimal, hand-written declarations for the parts of SillyTavern this extension uses.
- * Only st-bridge.js may rely on these. Verified against SillyTavern 1.19.0.
+ * Only st-bridge.js may rely on these. Verified against SillyTavern 1.19.0 and 1.20.2.
  */
 
 export {};
@@ -13,6 +13,8 @@ declare global {
         mes: string;
         send_date?: string;
         extra?: Record<string, unknown>;
+        swipe_id?: number;
+        swipes?: string[];
     }
 
     interface STCharacter {
@@ -24,6 +26,7 @@ declare global {
     interface STEventSource {
         on(event: string, listener: (...args: unknown[]) => unknown): void;
         removeListener(event: string, listener: (...args: unknown[]) => unknown): void;
+        emit(event: string, ...args: unknown[]): Promise<void>;
     }
 
     interface STContext {
@@ -61,6 +64,10 @@ declare global {
         generateQuietPrompt(options: { quietPrompt: string }): Promise<string | undefined>;
         /** Add a generated message to the chat (does not save it). */
         saveReply(options: { type: string; getMessage: string }): Promise<unknown>;
+        /** Remove a message from the chat and the page. */
+        deleteMessage(id: number): Promise<void>;
+        /** Show a message's current text on the page. */
+        updateMessageBlock(id: number, message: STChatMessage): void;
         /** Re-read one character card from disk into `characters`. */
         getOneCharacter(avatar: string): Promise<void>;
         reloadCurrentChat(): Promise<void>;

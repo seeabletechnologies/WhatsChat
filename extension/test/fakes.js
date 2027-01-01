@@ -47,6 +47,10 @@ export function fakeBridge(overrides = {}) {
             log.push(`addCharacterMessage ${text}`);
             return Promise.resolve();
         }),
+        trimLastReply: vi.fn(({ received }) => {
+            log.push(`trimLastReply ${received}`);
+            return Promise.resolve();
+        }),
         restoreChat: vi.fn((previous) => {
             log.push(`restoreChat ${previous ? String(previous.chatFile) : 'none'}`);
             return Promise.resolve();
@@ -88,6 +92,7 @@ export function batch(overrides = {}) {
         receivedAt: 0,
         kind: 'reply',
         prompt: null,
+        interrupted: null,
         ...overrides,
     };
 }

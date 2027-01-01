@@ -37,7 +37,12 @@ function fakeSillyTavern() {
         name2: 'Seraphina',
         onlineStatus: 'no_connection',
         mainApi: 'openai',
-        eventSource: { on: vi.fn(), removeListener: vi.fn() },
+        eventSource: { on: vi.fn(), removeListener: vi.fn(), emit: vi.fn(() => Promise.resolve()) },
+        deleteMessage: vi.fn((/** @type {number} */ id) => {
+            state.chat.splice(id, 1);
+            return Promise.resolve();
+        }),
+        updateMessageBlock: vi.fn(),
         eventTypes: {},
         extensionSettings: {},
         getRequestHeaders: () => ({ 'X-CSRF-Token': 't' }),
@@ -230,6 +235,41 @@ describe('st-bridge', () => {
         expect(st.ctx.saveReply).toHaveBeenCalledWith({ type: 'normal', getMessage: 'hey you' });
         expect(st.ctx.saveChat).toHaveBeenCalledOnce();
         expect(st.ctx.chatMetadata['tainted']).toBe(true);
+    });
+
+    describe('trimLastReply', () => {
+        /** @param {string} mes */
+        const reply = (mes) => ({
+            name: 'Seraphina', is_user: false, is_system: false, mes, swipe_id: 1, swipes: ['other', mes], extra: { display_text: 'translated' },
+        });
+        const user = { name: 'Lewis', is_user: true, is_system: false, mes: 'hi' };
+
+        it('shortens the last reply, its swipe and what is shown, then saves', async () => {
+            const st = fakeSillyTavern();
+            st.state.chat.push(reply('hello'), user, reply('one\n\ntwo '));
+            await st.bridge.trimLastReply({ original: ' one\n\ntwo', received: 'one' });
+            expect(st.state.chat[2]).toMatchObject({ mes: 'one', swipes: ['other', 'one'], extra: {} });
+            expect(st.state.chat[0]).toMatchObject({ mes: 'hello' });
+            expect(st.ctx.updateMessageBlock).toHaveBeenCalledWith(2, st.state.chat[2]);
+            expect(st.ctx.saveChat).toHaveBeenCalledOnce();
+        });
+
+        it('removes a reply of which nothing was sent', async () => {
+            const st = fakeSillyTavern();
+            st.state.chat.push(reply('hello'), user, reply('one'));
+            await st.bridge.trimLastReply({ original: 'one', received: null });
+            expect(st.state.chat.map((m) => m.mes)).toEqual(['hello', 'hi']);
+            expect(st.ctx.saveChat).toHaveBeenCalledOnce();
+        });
+
+        it('leaves a reply alone that someone has changed, and copes with an empty chat', async () => {
+            const st = fakeSillyTavern();
+            await st.bridge.trimLastReply({ original: 'one', received: null });
+            st.state.chat.push(reply('edited by hand'));
+            await st.bridge.trimLastReply({ original: 'one', received: null });
+            expect(st.state.chat).toHaveLength(1);
+            expect(st.ctx.saveChat).not.toHaveBeenCalled();
+        });
     });
 
     it('waits while SillyTavern is generating or saving', async () => {

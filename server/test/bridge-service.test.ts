@@ -97,6 +97,7 @@ describe('BridgeService inbound', () => {
                 receivedAt: 1_000_000,
                 kind: 'reply',
                 prompt: null,
+                interrupted: null,
             },
         ]);
         expect(service.pendingOffer()?.id).toBe('batch-1');
@@ -504,5 +505,103 @@ describe('BridgeService while the contact is typing', () => {
         await vi.advanceTimersByTimeAsync(10_000);
         await service.close();
         expect(transport.sent()).toEqual(['reply 0']);
+    });
+});
+
+describe('BridgeService when the contact interrupts', () => {
+    const REPLY = 'first\n\nsecond\n\nthird';
+
+    /** The contact writes and the character answers, with the reply still to be sent. */
+    async function answer(text: string, reply: string): Promise<BatchView> {
+        transport.receive(ALICE, text);
+        await vi.advanceTimersByTimeAsync(1_000);
+        const batch = claimed(offered().at(-1)!.id);
+        service.reply(batch.id, 'tab-1', { text: reply });
+        return batch;
+    }
+
+    async function untilSent(count: number): Promise<void> {
+        for (let i = 0; i < 600 && transport.sent().length < count; i++) await vi.advanceTimersByTimeAsync(100);
+        expect(transport.sent()).toHaveLength(count);
+    }
+
+    beforeEach(() => {
+        setup({ realistic: { preset: 'quick', note: 'Keep it short.' }, splitter: { minBubbleChars: 0 } });
+    });
+
+    it('stops the rest, and tells the character with its next reply only', async () => {
+        const normal = await answer('hi', REPLY);
+        expect(normal).toMatchObject({ note: 'Keep it short.', interrupted: null });
+        await untilSent(1);
+
+        const next = await answer('wait what', 'ok so');
+        expect(next.interrupted).toEqual({ original: REPLY, received: 'first' });
+        expect(next.note).toMatch(/^Keep it short\.\n\[\{\{user\}\} cut in[^]*second\n\nthird/);
+        await untilSent(2);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(transport.sent()).toEqual(['first', 'ok so']);
+
+        expect(await answer('cool', 'yep')).toMatchObject({ note: 'Keep it short.', interrupted: null });
+    });
+
+    it('takes the reply back if they text before any of it was sent, and hides "typing\u2026"', async () => {
+        transport.receive(ALICE, 'hi');
+        await vi.advanceTimersByTimeAsync(1_000);
+        claimed(offered()[0]!.id);
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(transport.calls.at(-1)).toMatchObject({ state: 'typing' });
+        service.reply(offered()[0]!.id, 'tab-1', { text: 'a reply long enough that it takes a while to type out' });
+        transport.receive(ALICE, 'actually never mind');
+        expect(transport.calls.at(-1)).toMatchObject({ state: 'paused' });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(offered().at(-1)).toMatchObject({ text: 'actually never mind', interrupted: { received: null } });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(transport.sent()).toEqual([]);
+    });
+
+    it('counts a message that arrived while the reply was being written', async () => {
+        transport.receive(ALICE, 'hi');
+        await vi.advanceTimersByTimeAsync(1_000);
+        claimed(offered()[0]!.id);
+        transport.receive(ALICE, 'also');
+        await vi.advanceTimersByTimeAsync(1_000);
+        service.reply(offered()[0]!.id, 'tab-1', { text: REPLY });
+        expect(claimed(offered().at(-1)!.id)).toMatchObject({ text: 'also', interrupted: { original: REPLY, received: null } });
+    });
+
+    it('still gets something out to someone who never stops texting', async () => {
+        const long = 'this one takes a good few seconds to type';
+        for (let i = 0; i < 12; i++) await answer(`message ${String(i)}`, `${long} ${String(i)}\n\nand more`);
+        await vi.advanceTimersByTimeAsync(120_000);
+        const sent = transport.sent();
+        expect(sent.length).toBeGreaterThanOrEqual(6); // at least every other reply
+        expect(sent.at(-1)).toBe('and more'); // the last one was left alone
+        expect(sent.filter((t) => t === 'and more')).toHaveLength(1);
+    });
+
+    it('does not call a failed send an interruption', async () => {
+        transport.failNextSends(...[1, 2, 3].map((n) => new Error(`down ${String(n)}`)));
+        await answer('hi', REPLY);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect((await answer('hello?', 'sorry')).interrupted).toBeNull();
+    });
+
+    it('forgets about it when the contact gets another character', async () => {
+        await answer('hi', REPLY);
+        await untilSent(1);
+        transport.receive(ALICE, 'wait');
+        await config.update((draft) => {
+            draft.contacts[0]!.characterAvatar = 'Other.png';
+        });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(offered().at(-1)).toMatchObject({ text: 'wait', note: 'Keep it short.', interrupted: null });
+    });
+
+    it('does not ask the character to text first while its texts are still going out', async () => {
+        await answer('hi', REPLY);
+        const job = { kind: 'initiate' as const, prompt: '?', answered: () => null, sent: vi.fn(), failed: vi.fn() };
+        expect(service.startJob(ALICE, { transport: 'fake', id: 'a' }, job)).toBe(false);
+        await untilSent(3);
+        expect(service.startJob(ALICE, { transport: 'fake', id: 'a' }, job)).toBe(true);
     });
 });

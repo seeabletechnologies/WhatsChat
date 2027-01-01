@@ -10,6 +10,7 @@ import { findContact, routeInbound } from './contact-router.js';
 import { ContactTyping } from './contact-typing.js';
 import { Debouncer } from './debouncer.js';
 import { joinBatchText } from './inbound-text.js';
+import { type Interruption, interruptionNote, interruptReply } from './interruption.js';
 import { planDelivery, planRead } from './pacing.js';
 import { type Rng, sampleRange } from './random.js';
 import { cleanReply } from './reply-cleaner.js';
@@ -54,6 +55,11 @@ export interface BatchView {
      */
     readonly kind: 'reply' | BatchJob['kind'];
     readonly prompt: string | null;
+    /**
+     * These messages cut off the character's last reply. Change it in the chat from `original`
+     * to `received` (null = remove it) before answering. The note tells the character.
+     */
+    readonly interrupted: Pick<Interruption, 'original' | 'received'> | null;
 }
 
 export interface BridgeStatus {
@@ -108,6 +114,17 @@ interface AcceptedAnswer {
     readonly text: string;
 }
 
+/** A reply that is still being sent, bubble by bubble. */
+interface Delivery {
+    readonly batchId: string;
+    /** The reply as it is in the SillyTavern chat. */
+    readonly original: string;
+    readonly bubbles: readonly string[];
+    readonly clean: (text: string) => string;
+    /** Bubbles sent, counting one that's being sent right now. */
+    sent: number;
+}
+
 const PAUSED_TAG = 'typing-paused';
 
 /** Once a contact stops typing, a reply that was waiting carries on after about this long. */
@@ -133,6 +150,11 @@ export class BridgeService {
     private readonly contactTyping: ContactTyping;
     /** Contacts who should currently see "typing…" from us. */
     private readonly typingShown = new Map<string, ReplyAddress>();
+    private readonly deliveries = new Map<string, Delivery>();
+    /** Cut-off replies the character hasn't been told about yet, by contact. */
+    private readonly interruptions = new Map<string, Interruption>();
+    /** Contacts whose last reply was taken back before any of it was sent. */
+    private readonly unheard = new Set<string>();
     private readonly records = new Map<string, BatchRecord>();
     private accepted: AcceptedAnswer | null = null;
     private readonly listeners = new Set<(event: BridgeEvent) => void>();
@@ -245,7 +267,8 @@ export class BridgeService {
      */
     startJob(contactId: string, replyTo: ReplyAddress, job: BatchJob): boolean {
         if (this.closed || this.transport.getStatus().state !== 'connected') return false;
-        if (this.contactTyping.isTyping(contactId)) return false; // they're about to text anyway
+        // They're about to text anyway, or the character is still texting them.
+        if (this.contactTyping.isTyping(contactId) || this.queue.pending(contactId) > 0) return false;
         const started = this.dispatcher.enqueueJob(contactId, replyTo, job);
         if (started) this.emitStatus();
         return started;
@@ -281,6 +304,7 @@ export class BridgeService {
         const batch = released.batch;
         const record = this.records.get(batch.id);
         this.records.delete(batch.id);
+        if (!job) this.interruptions.delete(batch.contactId); // this reply was written knowing about it
 
         const contact = findContact(config, batch.contactId);
         if (!contact?.enabled) {
@@ -293,7 +317,9 @@ export class BridgeService {
         if (chatFile) this.emit({ type: 'chat-updated', characterAvatar: contact.characterAvatar, chatFile });
 
         const names = [input.characterName, input.userName].filter((n): n is string => typeof n === 'string');
-        const cleaned = cleanReply(accepted ?? input.text, { ...config.cleaner, names });
+        const original = accepted ?? input.text;
+        const clean = (text: string): string => cleanReply(text, { ...config.cleaner, names });
+        const cleaned = clean(original);
         const pacing = record?.pacing ?? resolvePacing(config, contact);
         const bubbles = cleaned === '' ? [] : pacing.split ? splitBubbles(cleaned, config.splitter) : [cleaned];
         if (bubbles.length === 0) {
@@ -307,6 +333,8 @@ export class BridgeService {
         const now = this.scheduler.now();
         const steps = planDelivery({ typingFrom: record?.typingFrom ?? now, replyAt: now, bubbles, pacing, rng: this.rng });
         const replyTo = batch.replyTo;
+        const delivery: Delivery = { batchId: batch.id, original, bubbles, clean, sent: 0 };
+        this.deliveries.set(contact.id, delivery);
         const tasks = steps.map((step): TimedTask => {
             const text = bubbles[step.bubble] ?? '';
             return step.kind === 'send'
@@ -316,10 +344,8 @@ export class BridgeService {
                       essential: true,
                       tag: batch.id,
                       yields: true,
-                      run: () => {
-                          this.typingShown.delete(contact.id);
-                          return this.sendWithRetry(replyTo, text);
-                      },
+                      part: step.bubble,
+                      run: () => this.sendBubble(contact.id, delivery, replyTo, text),
                   }
                 : this.typingTask(batch, step.at, step.bubble);
         });
@@ -336,6 +362,8 @@ export class BridgeService {
         this.queue.schedule(batch.contactId, tasks);
         if (job) job.sent();
         else this.emit({ type: 'activity', direction: 'out', contactId: contact.id, replyTo });
+        // They texted while this was being written, so it doesn't take that into account.
+        if (this.debouncer.has(contact.id) || this.dispatcher.hasMessagesFrom(contact.id)) this.interrupt(contact.id);
         this.emitStatus();
         return { ok: true, bubbles: bubbles.length };
     }
@@ -413,6 +441,7 @@ export class BridgeService {
             this.logIgnored(message, decision.reason);
             return;
         }
+        this.interrupt(decision.contact.id);
         this.contactTyping.set(decision.contact.id, false); // they just pressed send
         this.debouncer.push(decision.contact.id, message);
         void this.watchTyping(decision.contact.id, message.replyTo);
@@ -424,6 +453,50 @@ export class BridgeService {
         const decision = routeInbound(config, contactId);
         if (this.closed || decision.kind === 'ignore' || !config.inbound.waitWhileTyping) return;
         this.contactTyping.set(decision.contact.id, typing);
+    }
+
+    private async sendBubble(contactId: string, delivery: Delivery, to: ReplyAddress, text: string): Promise<void> {
+        this.typingShown.delete(contactId);
+        this.unheard.delete(contactId);
+        delivery.sent++;
+        const finished = (): void => {
+            if (this.deliveries.get(contactId) === delivery) this.deliveries.delete(contactId);
+        };
+        if (delivery.sent === delivery.bubbles.length) finished();
+        try {
+            await this.sendWithRetry(to, text);
+        } catch (error) {
+            finished(); // the rest is dropped, and not because they cut in
+            throw error;
+        }
+    }
+
+    /**
+     * They texted while a reply was on its way: don't send the rest, and have the character told
+     * when it answers. Someone who keeps texting would never hear back if every reply were taken
+     * back whole, so after that happens once, the next reply gets at least its first bubble out.
+     */
+    private interrupt(contactId: string): void {
+        const delivery = this.deliveries.get(contactId);
+        if (!delivery) return;
+        this.deliveries.delete(contactId);
+        const kept = this.unheard.has(contactId) ? Math.max(1, delivery.sent) : delivery.sent;
+        if (kept === 0) this.unheard.add(contactId);
+        if (kept >= delivery.bubbles.length) return;
+        this.queue.cancel(contactId, (task) => task.tag === delivery.batchId && task.part !== undefined && task.part >= kept);
+        this.interruptions.set(contactId, interruptReply(delivery.original, delivery.bubbles, kept, delivery.clean));
+
+        const shownTo = this.typingShown.get(contactId);
+        if (!shownTo || kept > delivery.sent) return;
+        this.typingShown.delete(contactId);
+        void this.bestEffort('stop typing', () => this.transport.setTyping(shownTo, 'paused'));
+    }
+
+    /** Stop keeping track of a reply that's under way or was cut off. */
+    private forgetReply(contactId: string): void {
+        this.deliveries.delete(contactId);
+        this.interruptions.delete(contactId);
+        this.unheard.delete(contactId);
     }
 
     /** While they type, neither their messages nor our replies go through. */
@@ -468,6 +541,8 @@ export class BridgeService {
         if (!contact) return null;
         const first = batch.messages[0];
         const last = batch.messages.at(-1);
+        const interruption = batch.job ? undefined : this.interruptions.get(contact.id);
+        const notes = batch.job ? [] : [resolveNote(config, contact), interruption && interruptionNote(interruption)];
         return {
             id: batch.id,
             contactId: contact.id,
@@ -479,11 +554,12 @@ export class BridgeService {
                 batch.messages.map((m) => m.text),
                 config.inbound,
             ),
-            note: batch.job ? null : resolveNote(config, contact),
+            note: notes.filter(Boolean).join('\n') || null,
             messageCount: batch.messages.length,
             receivedAt: first?.timestamp ?? batch.readyAt,
             kind: batch.job?.kind ?? 'reply',
             prompt: batch.job?.prompt ?? null,
+            interrupted: interruption ? { original: interruption.original, received: interruption.received } : null,
         };
     }
 
@@ -516,6 +592,7 @@ export class BridgeService {
             essential: false,
             tag: batch.id,
             yields: true,
+            part: bubble,
             run: () => {
                 this.typingShown.set(batch.contactId, batch.replyTo);
                 return this.bestEffort('typing', () => this.transport.setTyping(batch.replyTo, 'typing'));
@@ -598,6 +675,9 @@ export class BridgeService {
         }
         for (const old of previous.contacts) {
             const current = next.contacts.find((c) => c.id === old.id);
+            const movedChat =
+                current?.characterAvatar !== old.characterAvatar || (old.chatFile && current.chatFile !== old.chatFile);
+            if (!current?.enabled || movedChat) this.forgetReply(old.id);
             if (!current?.enabled) {
                 this.debouncer.cancel(old.id);
                 this.dispatcher.cancelContact(old.id);
@@ -616,6 +696,9 @@ export class BridgeService {
         this.queue.cancelAll();
         this.typingShown.clear();
         this.contactTyping.clear();
+        this.deliveries.clear();
+        this.interruptions.clear();
+        this.unheard.clear();
         this.records.clear();
     }
 

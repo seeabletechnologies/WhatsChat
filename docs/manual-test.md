@@ -38,6 +38,12 @@ Before starting: SillyTavern is running with a working AI connection, WhatsChat 
 - [ ] Send a message, and when "typing…" appears, start typing yourself. The character's "typing…" goes away and nothing arrives. Delete what you typed: a few seconds later its reply comes.
 - [ ] If it doesn't wait, check whether the character's number shows as online just after you send a message. If it doesn't, start SillyTavern with `WHATSCHAT_DEBUG=1` and look for "Could not watch for typing".
 
+## Interrupting
+
+- [ ] Get a reply of several texts (ask for a story). After the first one or two arrive, send something. The rest don't arrive, and the next reply reacts to what you said.
+- [ ] In SillyTavern, the character's cut-off message shows only the texts you received.
+- [ ] While "typing…" shows, before any text arrives, send another message. You get one reply covering both.
+
 ## Edge cases
 
 - [ ] Close every SillyTavern tab and send a message. No blue ticks appear. Open SillyTavern: the message is then read and answered.

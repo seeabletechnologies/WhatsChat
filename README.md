@@ -145,10 +145,11 @@ You can change the daily number, the quiet hours and when it stops in the panel.
 
 - **Quick messages are grouped.** People often send a thought as several quick messages. WhatsChat waits until they stop for a few seconds (6 by default), then hands them to the character as one message.
 - **It waits while they're typing.** Their messages aren't handed over until they've finished, and if they start typing before the character's texts have gone out, those wait too. It never waits more than 5 minutes. WhatsApp only reports typing to numbers that appear online, so yours shows as online for about 20 seconds after each message. You can turn this off.
+- **They can interrupt.** If they send something while the character's texts are still going out, the rest are stopped. The character is told what it didn't get to say, and decides whether to finish the thought or drop it. If nothing had been sent yet, the whole reply is taken back and a new one covers everything. That only happens once in a row, so someone who keeps texting still gets answers.
 - **One conversation at a time.** SillyTavern has a single open chat, so if several people write at once they're answered in turn.
 - **Your chat comes back.** After replying, WhatsChat returns SillyTavern to the chat you were on. You can turn this off. If you're in the middle of generating something yourself, it waits for you to finish first.
 - **Nothing is "seen" until SillyTavern picks it up.** If no SillyTavern tab is open, messages wait unread. When you open a tab they're answered, unless they're over 12 hours old.
-- **Replies are tidied for texting.** WhatsChat removes things like `Seraphina:` prefixes, `*smiles*` actions, `<think>` reasoning, OOC notes and markdown before sending. Your SillyTavern chat keeps the original.
+- **Replies are tidied for texting.** WhatsChat removes things like `Seraphina:` prefixes, `*smiles*` actions, `<think>` reasoning, OOC notes and markdown before sending. Your SillyTavern chat keeps the original, except that the unsent part of an interrupted reply is removed, so the chat matches what they received.
 - **Photos, voice notes and stickers** arrive as text such as `[sent a photo]` so the character knows. You can turn this off.
 - **Contacts can't use `{{shortcodes}}`.** Text a contact types is passed on as-is, so they can't read your persona or system prompt or change your variables. You can turn this off.
 

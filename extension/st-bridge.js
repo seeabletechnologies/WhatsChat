@@ -39,6 +39,9 @@ const SYSTEM_ROLE = 0;
  * @property {(prompt: string) => Promise<string>} askQuietly Ask the character something with the
  *   whole chat in view, without adding the question or the answer to the chat.
  * @property {(text: string) => Promise<void>} addCharacterMessage Add a message from the character.
+ * @property {(change: { original: string, received: string | null }) => Promise<void>} trimLastReply
+ *   Shorten the character's last message to what was sent, or remove it if nothing was. Does
+ *   nothing if it no longer reads `original`, because someone edited or replaced it.
  * @property {(previous: ActiveChat | null) => Promise<void>} restoreChat
  * @property {() => string} userName
  * @property {(message: string, level?: NoticeLevel) => void} notify
@@ -244,6 +247,25 @@ export function createBridge(deps = {}) {
             // Marks the chat as used, as SillyTavern does for any message that isn't the greeting.
             ctx.chatMetadata['tainted'] = true;
             await ctx.saveReply({ type: 'normal', getMessage: text });
+            await getContext().saveChat();
+        },
+
+        async trimLastReply({ original, received }) {
+            const ctx = getContext();
+            const index = ctx.chat.findLastIndex((m) => !m.is_user && !m.is_system);
+            const message = ctx.chat[index];
+            if (!message || message.mes.trim() !== original.trim()) return;
+            if (received === null) {
+                await ctx.deleteMessage(index);
+            } else {
+                // The same steps as SillyTavern's own message editor.
+                message.mes = received;
+                if (message.swipes && message.swipe_id !== undefined) message.swipes[message.swipe_id] = received;
+                delete message.extra?.['display_text']; // e.g. a translation of the full text
+                await ctx.eventSource.emit(ctx.eventTypes['MESSAGE_EDITED'] ?? 'message_edited', index);
+                ctx.updateMessageBlock(index, message);
+                await ctx.eventSource.emit(ctx.eventTypes['MESSAGE_UPDATED'] ?? 'message_updated', index);
+            }
             await getContext().saveChat();
         },
 

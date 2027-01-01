@@ -169,6 +169,12 @@ export class BatchDispatcher {
         return this.active?.batch.id === batchId && this.active.clientId === clientId ? this.active.batch : undefined;
     }
 
+    /** Whether messages from this contact are waiting to be answered or being answered. */
+    hasMessagesFrom(contactId: string): boolean {
+        const batches = this.active ? [this.active.batch, ...this.queue] : this.queue;
+        return batches.some((batch) => batch.contactId === contactId && !batch.job);
+    }
+
     claimant(batchId: string): string | null {
         return this.active?.batch.id === batchId ? this.active.clientId : null;
     }

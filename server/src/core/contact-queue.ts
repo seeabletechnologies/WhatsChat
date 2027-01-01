@@ -12,6 +12,8 @@ export interface TimedTask {
     readonly tag: string;
     /** Waits while the lane is on hold, i.e. while the contact is typing. */
     readonly yields?: boolean;
+    /** Which bubble of a reply this belongs to, so the rest of a reply can be cancelled. */
+    readonly part?: number;
     readonly run: () => Promise<void>;
 }
 

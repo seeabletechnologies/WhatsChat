@@ -92,6 +92,10 @@ export class Debouncer<T> {
         for (const key of [...this.pending.keys()]) this.take(key);
     }
 
+    has(key: string): boolean {
+        return this.pending.has(key);
+    }
+
     get size(): number {
         return this.pending.size;
     }

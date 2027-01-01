@@ -188,3 +188,15 @@ Requested so characters can start conversations. Decided with the user: all thre
 - **If notices never arrive**, everything behaves as it did before.
 - **Setting:** `inbound.waitWhileTyping`, on by default.
 - **Verified in real SillyTavern 1.20.2** with a stand-in for WhatsApp. **Not verified here:** that WhatsApp's real servers deliver the notices. See `docs/manual-test.md`.
+
+## 11. Interruptions (added after v1)
+
+Decided with the user: the character decides what to do about being cut off, and unsent texts are removed from the SillyTavern chat.
+
+- **Trigger:** a message from the contact while bubbles are unsent, or one already waiting when the reply is posted. Only starting to type is not an interruption (section 10).
+- **Server:** cancels the unsent bubbles and works out what to leave in the chat (`interruption.ts`, pure). It cuts the original where the unsent part starts, and checks that the cut cleans to exactly what was sent; otherwise it uses the sent text. The next batch carries `interrupted {original, received}` and a longer note.
+- **Extension:** before adding the new messages, `trimLastReply` shortens or removes the character's last message, but only if it still reads `original`. Edits made by hand are left alone.
+- **No starvation:** a reply can be taken back whole only once in a row. The next one always gets its first bubble out.
+- **Cost:** no extra AI requests; the new message needed a reply anyway.
+- **Limits:** kept in memory, so an interruption is forgotten if SillyTavern restarts before the next reply.
+- **Verified in real SillyTavern 1.20.2** with a stand-in for WhatsApp: both cases, the chat file, and what the AI was sent. 1.19's source has the same editing functions, but it was not run there.

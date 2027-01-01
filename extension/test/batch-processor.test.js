@@ -213,6 +213,18 @@ describe('BatchProcessor', () => {
         expect(second.bridge.notify).not.toHaveBeenCalled();
     });
 
+    it('corrects a cut-off reply in the chat before adding the new messages', async () => {
+        const interrupted = { original: 'one two', received: 'one' };
+        const api = fakeApi({ claim: vi.fn(() => Promise.resolve({ ok: true, batch: batch({ interrupted }) })) });
+        const { bridge, log } = fakeBridge();
+        const p = processor(api, bridge);
+        p.offer(batch());
+        await p.whenIdle();
+        expect(bridge.trimLastReply).toHaveBeenCalledWith(interrupted);
+        expect(log.indexOf('trimLastReply one')).toBeGreaterThan(log.findIndex((l) => l.startsWith('openChat')));
+        expect(log.indexOf('trimLastReply one')).toBeLessThan(log.findIndex((l) => l.startsWith('addUserMessage')));
+    });
+
     it('renews its claim while working and stops afterwards', async () => {
         const api = fakeApi();
         const { bridge } = fakeBridge();

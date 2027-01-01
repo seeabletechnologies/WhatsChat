@@ -20,6 +20,8 @@ export const API_BASE = '/api/plugins/whatschat';
  * @property {'reply' | 'initiate' | 'reflect'} kind "reply" answers messages. The others ask the
  *   character `prompt` quietly and post the answer back.
  * @property {string | null} prompt
+ * @property {{ original: string, received: string | null } | null} interrupted These messages cut
+ *   off the character's last reply, which should now read `received` (null = nothing was sent).
  */
 
 /**
