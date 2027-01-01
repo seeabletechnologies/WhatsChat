@@ -69,7 +69,8 @@ export function describeVersionProblem(server) {
     if (server && server.localeCompare(VERSION, 'en', { numeric: true }) > 0) {
         return (
             `The server part is version ${server}, but this panel is ${VERSION}. Your settings are safe and will show here ` +
-            'once they match. Update WhatsChat under Extensions \u2192 Manage extensions, then refresh this page.'
+            'once they match. Refresh this page. If you still see this, update WhatsChat under Extensions \u2192 Manage ' +
+            'extensions and refresh again.'
         );
     }
     return (

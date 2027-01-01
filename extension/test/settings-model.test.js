@@ -34,7 +34,7 @@ describe('describeVersionProblem', () => {
         expect(describeVersionProblem(VERSION)).toBe('');
         expect(describeVersionProblem(undefined)).toMatch(/server part is older.*npm run build/);
         expect(describeVersionProblem('0.0.9')).toMatch(/server part is 0\.0\.9.*npm run build/);
-        expect(describeVersionProblem('99.0.0')).toMatch(/Manage extensions, then refresh/);
+        expect(describeVersionProblem('99.0.0')).toMatch(/Refresh this page.*Manage extensions/);
         expect(describeVersionProblem(VERSION.replace(/\d+$/, '10'))).toMatch(/Manage extensions/); // 10 is after 9
     });
 });

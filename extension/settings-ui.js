@@ -53,7 +53,7 @@ export class SettingsPanel {
 
     /** @param {HTMLElement} container */
     async mount(container) {
-        const response = await fetch(TEMPLATE_URL);
+        const response = await fetch(TEMPLATE_URL, { cache: 'no-cache' }); // must match this code
         const wrapper = document.createElement('div');
         wrapper.innerHTML = await response.text();
         const root = /** @type {HTMLElement} */ (wrapper.firstElementChild);
@@ -77,6 +77,7 @@ export class SettingsPanel {
         const notice = this.el('[data-role="notice"]');
         notice.textContent = message;
         notice.hidden = message === '';
+        if (message) this.el('[data-role="loading"]').hidden = true;
     }
 
     /**
@@ -152,6 +153,7 @@ export class SettingsPanel {
         this.fillForm(config);
         this.config = config; // only now is it safe to save
         this.el('[data-role="form"]').hidden = false;
+        this.el('[data-role="loading"]').hidden = true;
     }
 
     // ---- form ----

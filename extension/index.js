@@ -20,6 +20,19 @@ const STALE_DEBOUNCE_MS = 2_000;
 
 let activated = false;
 
+/** Every code file of the panel. */
+export const FILES = [
+    'api-client.js', 'batch-processor.js', 'index.js', 'settings-model.js', 'settings-ui.js', 'st-bridge.js', 'version.js', 'worker.js',
+];
+
+/**
+ * Replace the browser's saved copies of our files. Phones in particular can keep using old ones
+ * after an update; this way the next refresh loads the current ones.
+ */
+function refetchFiles() {
+    for (const file of FILES) fetch(new URL(file, import.meta.url), { cache: 'reload' }).catch(() => undefined);
+}
+
 /** Manifest `activate` hook. */
 export async function onActivate() {
     if (activated) return;
@@ -60,7 +73,10 @@ export async function onActivate() {
             const problem = describeVersionProblem(status.version);
             panel.setVersionProblem(problem);
             await panel.showStatus(status);
-            if (problem) return;
+            if (problem) {
+                refetchFiles();
+                return;
+            }
             panel.showConfig(/** @type {Record<string, any>} */ (config));
             await panel.showLogin(await api.getLogin());
         } catch (error) {

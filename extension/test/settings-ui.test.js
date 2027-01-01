@@ -270,6 +270,19 @@ describe('SettingsPanel', () => {
         expect($('[data-role="form"]').hidden).toBe(true);
     });
 
+    it('is never empty without saying why', async () => {
+        const visible = () => ['loading', 'notice', 'form'].filter((role) => !$(`[data-role="${role}"]`).hidden);
+        panel = new SettingsPanel({ api, bridge: fakeBridge().bridge });
+        container.replaceChildren();
+        await panel.mount(container);
+        expect(visible()).toEqual(['loading']);
+        panel.setVersionProblem('Update the server part');
+        expect(visible()).toEqual(['notice']);
+        panel.setVersionProblem('');
+        panel.showConfig(structuredClone(CONFIG));
+        expect(visible()).toEqual(['form']);
+    });
+
     it('asks before logging out', async () => {
         vi.stubGlobal('confirm', vi.fn(() => false));
         $('[data-action="logout"]').click();
