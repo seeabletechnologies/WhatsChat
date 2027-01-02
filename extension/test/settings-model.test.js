@@ -1,5 +1,6 @@
 // @ts-check
 import { describe, expect, it } from 'vitest';
+import { PRESET_NAMES } from '../../server/src/config/schema.js';
 import {
     checkContacts,
     contactToForm,
@@ -11,6 +12,7 @@ import {
     formToContact,
     formToOverrides,
     overridesToForm,
+    PRESETS,
 } from '../settings-model.js';
 import { VERSION } from '../version.js';
 
@@ -36,6 +38,12 @@ describe('describeVersionProblem', () => {
         expect(describeVersionProblem('0.0.9')).toMatch(/server part is 0\.0\.9.*npm run build/);
         expect(describeVersionProblem('99.0.0')).toMatch(/Refresh this page.*Manage extensions/);
         expect(describeVersionProblem(VERSION.replace(/\d+$/, '10'))).toMatch(/Manage extensions/); // 10 is after 9
+    });
+});
+
+describe('PRESETS', () => {
+    it('offers every style the server knows', () => {
+        expect(PRESETS.map((p) => p.value)).toEqual(PRESET_NAMES);
     });
 });
 

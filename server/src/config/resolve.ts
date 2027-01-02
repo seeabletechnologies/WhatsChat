@@ -1,6 +1,6 @@
 import type { Rules } from '../core/proactive-planner.js';
 import { parseClock, serverTimeZone } from '../core/zoned-time.js';
-import { PRESETS } from './presets.js';
+import { autoPacing, PRESETS } from './presets.js';
 import type { Config, ContactConfig, Pacing, PresetName } from './schema.js';
 
 export function effectivePreset(config: Config, contact: ContactConfig | undefined): PresetName {
@@ -10,10 +10,11 @@ export function effectivePreset(config: Config, contact: ContactConfig | undefin
 /**
  * Pacing for a contact: its preset (or the global one), then global overrides, then the
  * contact's own overrides. The "off" preset ignores overrides, because off means off.
+ * `awayMs` is how long ago the character last looked at the chat; only "auto" uses it.
  */
-export function resolvePacing(config: Config, contact: ContactConfig | undefined): Pacing {
+export function resolvePacing(config: Config, contact: ContactConfig | undefined, awayMs = 0): Pacing {
     const preset = effectivePreset(config, contact);
-    const base = PRESETS[preset];
+    const base = preset === 'auto' ? autoPacing(awayMs) : PRESETS[preset];
     if (preset === 'off') return { ...base };
 
     const merged: Pacing = { ...base, ...definedOnly(config.realistic.overrides), ...definedOnly(contact?.overrides) };

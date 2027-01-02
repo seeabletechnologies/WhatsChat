@@ -19,9 +19,19 @@ export interface ReadPlan {
     typingFrom: number;
 }
 
-/** Plan the read receipt. Nothing is marked read before SillyTavern has claimed the batch. */
-export function planRead(input: { batchReadyAt: number; claimedAt: number; pacing: Pacing; rng: Rng }): ReadPlan {
-    const readAt = Math.max(input.claimedAt, input.batchReadyAt + sampleRange(input.pacing.readDelayMs, input.rng));
+/**
+ * Plan the read receipt. Nothing is marked read before SillyTavern has claimed the batch.
+ * `seenAt` is when the character sees it, if that's already settled.
+ */
+export function planRead(input: {
+    batchReadyAt: number;
+    claimedAt: number;
+    pacing: Pacing;
+    rng: Rng;
+    seenAt?: number | undefined;
+}): ReadPlan {
+    const seenAt = input.seenAt ?? input.batchReadyAt + sampleRange(input.pacing.readDelayMs, input.rng);
+    const readAt = Math.max(input.claimedAt, seenAt);
     return { readAt, typingFrom: readAt + sampleRange(input.pacing.thinkMs, input.rng) };
 }
 

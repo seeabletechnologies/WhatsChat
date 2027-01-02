@@ -14,6 +14,7 @@ import { VERSION } from './version.js';
 
 export const PRESETS = /** @type {const} */ ([
     { value: 'off', label: 'Off: replies arrive instantly, in one message' },
+    { value: 'auto', label: 'Auto: quick while you\u2019re chatting, slower after a gap' },
     { value: 'quick', label: 'Quick: phone in hand, replies within seconds' },
     { value: 'natural', label: 'Natural: reads within half a minute, a few short messages' },
     { value: 'busy', label: 'Busy: sees your messages minutes later' },

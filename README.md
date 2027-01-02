@@ -150,7 +150,7 @@ You can change the daily number, the quiet hours and when it stops in the panel.
 - **They can interrupt.** If they send something while the character's texts are still going out, the rest are stopped. The character is told what it didn't get to say, and decides whether to finish the thought or drop it. If nothing had been sent yet, the whole reply is taken back and a new one covers everything. That only happens once in a row, so someone who keeps texting still gets answers.
 - **One conversation at a time.** SillyTavern has a single open chat, so if several people write at once they're answered in turn.
 - **Your chat comes back.** After replying, WhatsChat returns SillyTavern to the chat you were on. You can turn this off. If you're in the middle of generating something yourself, it waits for you to finish first.
-- **Nothing is "seen" until SillyTavern picks it up.** If no SillyTavern tab is open, messages wait unread. When you open a tab they're answered, unless they're over 12 hours old.
+- **Nothing is "seen" until SillyTavern picks it up** (except with the Auto style while the chat is open). If no SillyTavern tab is open, messages wait unread. When you open a tab they're answered, unless they're over 12 hours old.
 - **Replies are tidied for texting.** WhatsChat removes things like `Seraphina:` prefixes, `*smiles*` actions, `<think>` reasoning, OOC notes and markdown before sending. Your SillyTavern chat keeps the original, except that the unsent part of an interrupted reply is removed, so the chat matches what they received.
 - **Photos, voice notes and stickers** arrive as text such as `[sent a photo]` so the character knows. You can turn this off.
 - **Contacts can't use `{{shortcodes}}`.** Text a contact types is passed on as-is, so they can't read your persona or system prompt or change your variables. You can turn this off.
@@ -160,11 +160,14 @@ You can change the daily number, the quiet hours and when it stops in the panel.
 | Style | Seen after | "Typing…" | Long replies |
 |---|---|---|---|
 | **Off** | instantly | not shown | one message, sent straight away |
+| **Auto** | while chatting: within 2 s. After half an hour or more: 25–95 s. In between: a mix | about 6 letters a second | split, 1–3 s pauses |
 | **Quick** | 2–8 s | about 7 letters a second | split into a few messages, short pauses |
 | **Natural** (default) | 5–40 s | about 4.5 letters a second | split, 1–3 s pauses |
 | **Busy** | 1–8 minutes | about 3.5 letters a second | split, 2–6 s pauses |
 
 The time the AI spends writing counts towards the "typing…", so a slow model doesn't add delay on top. Under **Fine-tune timing** you can override the read delay, typing speed and pauses. Each contact can have its own style.
+
+**Auto** goes by when the character last read or sent something in that chat. For 3 minutes after that, it acts as if the chat is still open: messages are seen as they arrive and answered straight away. The longer the gap after that, the slower it is to notice, until after half an hour a reply takes roughly half a minute to two minutes. Texting again while you wait doesn't start the wait again. Leave "Seen after" blank under **Fine-tune timing**, or it replaces this. After SillyTavern restarts, the first message counts as following a long gap.
 
 When the style isn't Off, the character also gets a short instruction while writing a WhatsApp reply: text like a real person, keep it short, no narration, and separate messages with a blank line. You can edit or disable it. It's only added to WhatsApp replies, never to your normal chats.
 

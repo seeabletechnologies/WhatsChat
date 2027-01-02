@@ -605,3 +605,99 @@ describe('BridgeService when the contact interrupts', () => {
         expect(service.startJob(ALICE, { transport: 'fake', id: 'a' }, job)).toBe(true);
     });
 });
+
+describe('BridgeService with the auto style', () => {
+    beforeEach(() => {
+        setup({ realistic: { preset: 'auto' } });
+    });
+
+    const reads = () => transport.calls.filter((c) => c.kind === 'markRead');
+
+    /** The contact writes, and the character answers as soon as it's asked. Returns what happened, in ms after the message. */
+    async function exchange(text: string): Promise<{ readAfter: number; typingAfter: number; replyAfter: number }> {
+        const start = Date.now();
+        const before = transport.calls.length;
+        transport.receive(ALICE, text);
+        await vi.advanceTimersByTimeAsync(1_000);
+        const { id } = claimed(offered().at(-1)!.id);
+        service.reply(id, 'tab-1', { text: 'ok!' });
+        const replied = () => transport.calls.slice(before).some((c) => c.kind === 'sendText');
+        for (let i = 0; i < 1_500 && !replied(); i++) await vi.advanceTimersByTimeAsync(100);
+        const calls = transport.calls.slice(before);
+        const after = (kind: string) => (calls.find((c) => c.kind === kind)?.at ?? NaN) - start;
+        expect(calls.filter((c) => c.kind === 'markRead')).toHaveLength(1);
+        return { readAfter: after('markRead'), typingAfter: after('setTyping'), replyAfter: after('sendText') };
+    }
+
+    it('takes half a minute to two minutes after a long gap, and seconds while chatting', async () => {
+        for (let day = 0; day < 15; day++) {
+            const first = await exchange('hey');
+            expect(first.replyAfter).toBeGreaterThanOrEqual(28_000);
+            expect(first.replyAfter).toBeLessThanOrEqual(120_000);
+
+            await vi.advanceTimersByTimeAsync(40_000);
+            const second = await exchange('how are you');
+            expect(second.readAfter).toBeLessThanOrEqual(2_000);
+            expect(second.typingAfter).toBeLessThanOrEqual(4_100);
+            expect(second.replyAfter).toBeLessThanOrEqual(7_000);
+            await vi.advanceTimersByTimeAsync(5 * 60 * 60_000);
+        }
+    });
+
+    it('is in between after a medium gap', async () => {
+        await exchange('hey');
+        await vi.advanceTimersByTimeAsync(12 * 60_000);
+        const { readAfter } = await exchange('back');
+        expect(readAfter).toBeGreaterThan(5_000);
+        expect(readAfter).toBeLessThan(40_000);
+    });
+
+    it('does not start the wait again when they text twice', async () => {
+        transport.receive(ALICE, 'hey');
+        await vi.advanceTimersByTimeAsync(1_000);
+        service.reply(claimed(offered()[0]!.id).id, 'tab-1', { text: 'hi!' });
+        await vi.advanceTimersByTimeAsync(19_000);
+        expect(reads()).toEqual([]);
+        transport.receive(ALICE, 'you there?');
+        await vi.advanceTimersByTimeAsync(1_000);
+        service.reply(claimed(offered().at(-1)!.id).id, 'tab-1', { text: 'yes sorry!' });
+        await vi.advanceTimersByTimeAsync(76_000); // 97 s after the first message
+        expect(reads().flatMap((c) => c.ids)).toEqual(['msg-1', 'msg-2']);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(transport.sent()).toEqual(['yes sorry!']);
+    });
+
+    it('sees messages as they arrive while the chat is open, each once', async () => {
+        await exchange('hey');
+        const before = reads().length;
+        transport.receive(ALICE, 'so');
+        await vi.advanceTimersByTimeAsync(900);
+        transport.receive(ALICE, 'guess what');
+        await vi.advanceTimersByTimeAsync(30_000);
+        // Read although nothing has picked the messages up yet.
+        expect(reads().slice(before).flatMap((c) => c.ids)).toEqual(['msg-2', 'msg-3']);
+        service.reply(claimed(offered().at(-1)!.id).id, 'tab-1', { text: 'what' });
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(reads()).toHaveLength(before + 2);
+        expect(transport.sent().at(-1)).toBe('what');
+    });
+
+    it('is quick when they answer a text the character started', async () => {
+        const job = { kind: 'initiate' as const, prompt: '?', answered: (t: string) => t, sent: vi.fn(), failed: vi.fn() };
+        service.startJob(ALICE, { transport: 'fake', id: `${ALICE}@fake` }, job);
+        const { id } = claimed(offered().at(-1)!.id);
+        service.answer(id, 'tab-1', 'morning!');
+        service.reply(id, 'tab-1', { text: 'morning!' });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(transport.sent()).toEqual(['morning!']);
+        expect((await exchange('morning x')).replyAfter).toBeLessThanOrEqual(7_000);
+    });
+
+    it('treats a new character as not having the chat open', async () => {
+        await exchange('hey');
+        await config.update((draft) => {
+            draft.contacts[0]!.characterAvatar = 'Other.png';
+        });
+        expect((await exchange('hello?')).readAfter).toBeGreaterThanOrEqual(25_000);
+    });
+});

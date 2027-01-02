@@ -62,7 +62,7 @@ describe('typingDurationMs', () => {
 });
 
 describe('planRead', () => {
-    it.each(['quick', 'natural', 'busy'] as const)('stays within the %s preset ranges', (name) => {
+    it.each(['auto', 'quick', 'natural', 'busy'] as const)('stays within the %s preset ranges', (name) => {
         const pacing = PRESETS[name];
         for (const seed of SEEDS) {
             const plan = planRead({ batchReadyAt: 1_000, claimedAt: 1_000, pacing, rng: createRng(seed) });
@@ -76,6 +76,12 @@ describe('planRead', () => {
     it('never reads before SillyTavern claimed the batch', () => {
         const plan = planRead({ batchReadyAt: 0, claimedAt: 10 * 60_000, pacing: PRESETS.quick, rng: createRng(3) });
         expect(plan.readAt).toBe(10 * 60_000);
+    });
+
+    it('uses the moment the character sees it, if that is settled', () => {
+        const plan = (claimedAt: number) => planRead({ batchReadyAt: 0, claimedAt, pacing: PRESETS.auto, rng: createRng(3), seenAt: 9_000 });
+        expect(plan(1_000).readAt).toBe(9_000);
+        expect(plan(20_000).readAt).toBe(20_000);
     });
 
     it('reads immediately with the off preset', () => {
@@ -98,7 +104,7 @@ describe('planDelivery', () => {
         ]);
     });
 
-    it.each(['quick', 'natural', 'busy'] as const)('orders typing and sends sensibly with %s', (name) => {
+    it.each(['auto', 'quick', 'natural', 'busy'] as const)('orders typing and sends sensibly with %s', (name) => {
         const pacing = PRESETS[name];
         for (const seed of SEEDS) {
             const steps = planDelivery({ typingFrom: 10_000, replyAt: 12_000, bubbles, pacing, rng: createRng(seed) });

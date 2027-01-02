@@ -1,4 +1,5 @@
-import { resolveNote, resolvePacing } from '../config/resolve.js';
+import { isChatOpen } from '../config/presets.js';
+import { effectivePreset, resolveNote, resolvePacing } from '../config/resolve.js';
 import type { Config, ContactConfig, Pacing } from '../config/schema.js';
 import type { SaveResult } from '../config/store.js';
 import type { InboundMessage, MessagingTransport, ReplyAddress, TransportStatus } from '../transport/types.js';
@@ -108,6 +109,14 @@ interface BatchRecord {
     readonly pacing: Pacing;
 }
 
+/** When the character will next look at a contact's chat ("auto" style). */
+interface PickUp {
+    readonly at: number;
+    readonly pacing: Pacing;
+    /** It still has the chat open, so it sees each message as it arrives. */
+    readonly chatOpen: boolean;
+}
+
 /** A job's text once its owner has accepted it, so nothing else can be sent in its name. */
 interface AcceptedAnswer {
     readonly batchId: string;
@@ -126,6 +135,7 @@ interface Delivery {
 }
 
 const PAUSED_TAG = 'typing-paused';
+const CHAT_OPEN_TAG = 'chat-open';
 
 /** Once a contact stops typing, a reply that was waiting carries on after about this long. */
 const RESUME_AFTER_MS = { min: 1_500, max: 4_000 };
@@ -156,6 +166,11 @@ export class BridgeService {
     /** Contacts whose last reply was taken back before any of it was sent. */
     private readonly unheard = new Set<string>();
     private readonly records = new Map<string, BatchRecord>();
+    /** When the character last read or sent something in each contact's chat. */
+    private readonly lookedAt = new Map<string, number>();
+    private readonly pickUps = new Map<string, PickUp>();
+    /** Messages seen as they arrived, before their batch was complete. */
+    private readonly seen = new WeakSet<InboundMessage>();
     private accepted: AcceptedAnswer | null = null;
     private readonly listeners = new Set<(event: BridgeEvent) => void>();
     private readonly ignoredLogged = new Set<string>();
@@ -442,10 +457,47 @@ export class BridgeService {
             return;
         }
         this.interrupt(decision.contact.id);
+        this.notice(decision.contact, message);
         this.contactTyping.set(decision.contact.id, false); // they just pressed send
         this.debouncer.push(decision.contact.id, message);
         void this.watchTyping(decision.contact.id, message.replyTo);
         this.emit({ type: 'activity', direction: 'in', contactId: decision.contact.id, replyTo: message.replyTo });
+    }
+
+    /**
+     * "Auto" style: settle when the character sees this message, from how long it's been away.
+     * Texting again before then doesn't put it off.
+     */
+    private notice(contact: ContactConfig, message: InboundMessage): void {
+        const config = this.config.get();
+        if (effectivePreset(config, contact) !== 'auto') return;
+        let pickUp = this.pickUps.get(contact.id);
+        if (!pickUp) {
+            const now = this.scheduler.now();
+            const awayMs = now - (this.lookedAt.get(contact.id) ?? -Infinity);
+            const pacing = resolvePacing(config, contact, awayMs);
+            pickUp = { at: now + sampleRange(pacing.readDelayMs, this.rng), pacing, chatOpen: isChatOpen(awayMs) };
+            this.pickUps.set(contact.id, pickUp);
+        }
+        if (!pickUp.chatOpen) return;
+        this.seen.add(message);
+        this.queue.schedule(contact.id, [
+            {
+                at: pickUp.at,
+                label: 'mark read',
+                essential: false,
+                tag: CHAT_OPEN_TAG,
+                run: () => this.look(contact.id, [message]),
+            },
+        ]);
+    }
+
+    /** The character looks at the chat and reads these messages. */
+    private async look(contactId: string, messages: readonly InboundMessage[]): Promise<void> {
+        this.lookedAt.set(contactId, this.scheduler.now());
+        this.pickUps.delete(contactId);
+        if (messages.length === 0) return;
+        await this.bestEffort('mark read', () => this.transport.markRead(messages.map((m) => m.ref)));
     }
 
     private handleTyping(contactId: string, typing: boolean): void {
@@ -458,6 +510,7 @@ export class BridgeService {
     private async sendBubble(contactId: string, delivery: Delivery, to: ReplyAddress, text: string): Promise<void> {
         this.typingShown.delete(contactId);
         this.unheard.delete(contactId);
+        this.lookedAt.set(contactId, this.scheduler.now());
         delivery.sent++;
         const finished = (): void => {
             if (this.deliveries.get(contactId) === delivery) this.deliveries.delete(contactId);
@@ -564,10 +617,19 @@ export class BridgeService {
     }
 
     private planReadAndTyping(batch: InboundBatch, contact: ContactConfig, config: Config): void {
-        const pacing = resolvePacing(config, contact);
-        const plan = planRead({ batchReadyAt: batch.readyAt, claimedAt: this.scheduler.now(), pacing, rng: this.rng });
+        const now = this.scheduler.now();
+        const auto = effectivePreset(config, contact) === 'auto';
+        const pickUp = auto ? this.pickUps.get(contact.id) : undefined;
+        const pacing = pickUp?.pacing ?? resolvePacing(config, contact);
+        const plan = planRead({
+            batchReadyAt: batch.readyAt,
+            claimedAt: now,
+            pacing,
+            rng: this.rng,
+            seenAt: auto ? (pickUp?.at ?? now) : undefined, // no pick-up left means it's looking already
+        });
         this.records.set(batch.id, { typingFrom: plan.typingFrom, pacing });
-        const refs = batch.messages.map((m) => m.ref);
+        const unseen = batch.messages.filter((message) => !this.seen.has(message));
         const replyTo = batch.replyTo;
         const tasks: TimedTask[] = [
             {
@@ -576,7 +638,7 @@ export class BridgeService {
                 essential: false,
                 tag: batch.id,
                 run: async () => {
-                    await this.bestEffort('mark read', () => this.transport.markRead(refs));
+                    await this.look(batch.contactId, unseen);
                     await this.watchTyping(batch.contactId, replyTo);
                 },
             },
@@ -603,7 +665,10 @@ export class BridgeService {
     private onDrop(batch: InboundBatch, reason: DropReason): void {
         this.records.delete(batch.id);
         if (batch.job) batch.job.failed(reason);
-        else this.stopTyping(batch);
+        else {
+            this.pickUps.delete(batch.contactId);
+            this.stopTyping(batch);
+        }
         if (reason === 'stale' && !batch.job) this.logger.info(`Dropped a batch from ${batch.contactId}: it was too old`);
         this.emit({ type: 'batch-dropped', batchId: batch.id, contactId: batch.contactId, reason });
         this.emitStatus();
@@ -677,7 +742,11 @@ export class BridgeService {
             const current = next.contacts.find((c) => c.id === old.id);
             const movedChat =
                 current?.characterAvatar !== old.characterAvatar || (old.chatFile && current.chatFile !== old.chatFile);
-            if (!current?.enabled || movedChat) this.forgetReply(old.id);
+            if (!current?.enabled || movedChat) {
+                this.forgetReply(old.id);
+                this.lookedAt.delete(old.id);
+                this.pickUps.delete(old.id);
+            }
             if (!current?.enabled) {
                 this.debouncer.cancel(old.id);
                 this.dispatcher.cancelContact(old.id);
@@ -699,6 +768,7 @@ export class BridgeService {
         this.deliveries.clear();
         this.interruptions.clear();
         this.unheard.clear();
+        this.pickUps.clear();
         this.records.clear();
     }
 

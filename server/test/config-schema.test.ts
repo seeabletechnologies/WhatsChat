@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { PRESETS } from '../src/config/presets.js';
+import { autoPacing, isChatOpen, PRESETS } from '../src/config/presets.js';
 import { resolveNote, resolvePacing, resolveRules } from '../src/config/resolve.js';
 import { DEFAULT_NOTE, defaultConfig, PRESET_NAMES, pacingSchema, parseConfig } from '../src/config/schema.js';
+import { makeConfig } from './helpers.js';
 
 const contact = { id: '+447700900123', characterAvatar: 'Alice.png' };
 
@@ -101,6 +102,34 @@ describe('presets', () => {
 
     it('off disables delays, splitting and typing', () => {
         expect(PRESETS.off).toMatchObject({ split: false, showTyping: false, typingMaxMs: 0 });
+    });
+});
+
+describe('autoPacing', () => {
+    const MINUTE = 60_000;
+
+    it('is the open chat for 3 minutes, then slows down until half an hour', () => {
+        expect(autoPacing(0)).toEqual(PRESETS.auto);
+        expect(autoPacing(3 * MINUTE)).toEqual(PRESETS.auto);
+        const away = { readDelayMs: { min: 25_000, max: 95_000 }, thinkMs: { min: 2_000, max: 6_000 } };
+        expect(autoPacing(30 * MINUTE)).toEqual({ ...PRESETS.auto, ...away });
+        expect(autoPacing(Infinity)).toEqual({ ...PRESETS.auto, ...away });
+        for (let minute = 1; minute < 40; minute++) {
+            const [now, before] = [autoPacing(minute * MINUTE), autoPacing((minute - 1) * MINUTE)];
+            expect(pacingSchema.safeParse(now).success).toBe(true);
+            expect(now.readDelayMs.min).toBeGreaterThanOrEqual(before.readDelayMs.min);
+            expect(now.readDelayMs.max - before.readDelayMs.max).toBeLessThan(5_000); // no sudden jump
+        }
+        expect([isChatOpen(3 * MINUTE), isChatOpen(3 * MINUTE + 1), isChatOpen(Infinity)]).toEqual([true, false, false]);
+    });
+
+    it('uses how long the character has been away, unless the timing was set by hand', () => {
+        const auto = makeConfig({ realistic: { preset: 'auto' } });
+        expect(resolvePacing(auto, undefined, Infinity)).toEqual(autoPacing(Infinity));
+        expect(resolvePacing(auto, undefined)).toEqual(PRESETS.auto);
+        const byHand = makeConfig({ realistic: { preset: 'auto', overrides: { readDelayMs: { min: 1, max: 2 } } } });
+        expect(resolvePacing(byHand, undefined, Infinity).readDelayMs).toEqual({ min: 1, max: 2 });
+        expect(resolvePacing(makeConfig({ realistic: { preset: 'busy' } }), undefined, Infinity)).toEqual(PRESETS.busy);
     });
 });
 

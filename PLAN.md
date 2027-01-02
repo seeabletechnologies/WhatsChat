@@ -90,6 +90,7 @@ These are the confirmed presets. Each contact can pick its own preset, and globa
 | Preset | Read delay | Think | Typing speed | Gap between bubbles | Split | Typing indicator |
 |---|---|---|---|---|---|---|
 | `off` | 0 | 0 | none | 0 | no (one message) | no |
+| `auto` (added later, section 12) | 0.5–2 s to 25–95 s | 0–2 s to 2–6 s | 6 chars/s | 0.8–2.5 s | yes | yes |
 | `quick` | 2–8 s | 1–3 s | 7 chars/s | 0.6–1.5 s | yes | yes |
 | `natural` (default) | 5–40 s | 2–6 s | 4.5 chars/s | 1.2–3.5 s | yes | yes |
 | `busy` | 1–8 min | 5–20 s | 3.5 chars/s | 2–6 s | yes | yes |
@@ -200,3 +201,14 @@ Decided with the user: the character decides what to do about being cut off, and
 - **Cost:** no extra AI requests; the new message needed a reply anyway.
 - **Limits:** kept in memory, so an interruption is forgotten if SillyTavern restarts before the next reply.
 - **Verified in real SillyTavern 1.20.2** with a stand-in for WhatsApp: both cases, the chat file, and what the AI was sent. 1.19's source has the same editing functions, but it was not run there.
+
+## 12. Auto style (added after v1)
+
+Asked for by the user: half a minute to two minutes after a large gap, and as if the chat is still open when they've been messaging recently.
+
+- **What counts as a gap:** time since the character last read or sent something in that chat, not since the contact's last message. Someone who texts twice while the phone is "away" hasn't made the character look.
+- **Pacing:** `autoPacing(awayMs)` in `presets.ts` (pure). The chat counts as open for 3 minutes, then the read and think delays grow evenly until 30 minutes.
+- **The wait is settled when the first message arrives**, not when its batch is ready, and later messages don't change it.
+- **While the chat is open**, each message is marked read as it arrives. This is the one case where something is read before SillyTavern has claimed it; the character was there within the last 3 minutes, so a page was running.
+- **Limits:** kept in memory, so the first message after a restart counts as following a long gap. A "Seen after" override replaces the varying read delay.
+- **Verified in real SillyTavern 1.20.2** with a stand-in for WhatsApp, from choosing it in the panel to timing both kinds of reply.

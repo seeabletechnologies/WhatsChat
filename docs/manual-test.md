@@ -32,6 +32,11 @@ Before starting: SillyTavern is running with a working AI connection, WhatsChat 
 - [ ] A little while after the reply, the spare number stops showing as "online".
 - [ ] In SillyTavern, open the prompt inspector for that reply (or the console). The texting instruction was included. Then generate a normal reply in some other chat: the instruction is **not** there.
 
+## Auto style
+
+- [ ] Choose **Auto** and Save. After at least half an hour without messages, send one. The blue ticks take about 25–95 s, and the reply follows soon after.
+- [ ] Answer straight away. The blue ticks appear within a couple of seconds, and the reply comes much sooner.
+
 ## Waiting while they're typing
 
 - [ ] From the contact's phone, send a message, then straight away start typing another and keep going for 20 seconds or so. The first message isn't read or answered until you send the second. Both are answered together.

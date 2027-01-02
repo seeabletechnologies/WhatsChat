@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { normaliseContactId } from '../core/contact-id.js';
 import { isValidTimeZone, parseClock } from '../core/zoned-time.js';
 
-export const PRESET_NAMES = ['off', 'quick', 'natural', 'busy'] as const;
+export const PRESET_NAMES = ['off', 'auto', 'quick', 'natural', 'busy'] as const;
 export const presetNameSchema = z.enum(PRESET_NAMES);
 export type PresetName = z.infer<typeof presetNameSchema>;
 
