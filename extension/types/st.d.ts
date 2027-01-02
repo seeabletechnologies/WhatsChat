@@ -63,12 +63,10 @@ declare global {
         /** Generate with the full chat in the prompt, without touching the chat. */
         generateQuietPrompt(options: { quietPrompt: string }): Promise<string | undefined>;
         /** Generate from just this prompt, without the character or the chat. */
-        generateRaw(options: {
-            systemPrompt: string;
-            prompt: string;
-            responseLength?: number;
-            trimNames?: boolean;
-        }): Promise<string | undefined>;
+        generateRawData(options: { systemPrompt: string; prompt: string; responseLength?: number }): Promise<unknown>;
+        /** The text in an answer from generateRawData(), whichever API is selected. */
+        extractMessageFromData(data: unknown): string;
+        getTokenCountAsync(text: string): Promise<number>;
         /** Reads every date format SillyTavern has used for messages. An unreadable one gives NaN. */
         timestampToMoment(date: string): { valueOf(): number };
         /** Add a generated message to the chat (does not save it). */
@@ -89,6 +87,18 @@ declare global {
         doNewChat(options?: { deleteCurrentChat?: boolean }): Promise<void>;
         is_send_press: boolean;
         isChatSaving: boolean;
+        /** The user's response length and context size, for whichever API is selected. */
+        getMaxResponseTokens(): number;
+        getMaxContextTokens(): number;
+        cleanUpMessage(options: {
+            getMessage: string;
+            isImpersonate: boolean;
+            isContinue: boolean;
+            displayIncompleteSentences: boolean;
+            includeUserPromptBias: boolean;
+            trimNames: boolean;
+            trimWrongNames: boolean;
+        }): string;
     }
 
     const SillyTavern: {

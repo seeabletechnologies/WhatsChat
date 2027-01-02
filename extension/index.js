@@ -14,7 +14,7 @@ import { ChatMemory } from './memory.js';
 import { describeVersionProblem } from './settings-model.js';
 import { SettingsPanel } from './settings-ui.js';
 import { createBridge } from './st-bridge.js';
-import { isBackgroundWorker, startWorker } from './worker.js';
+import { isBackgroundWorker, safeSessionStorage, startWorker } from './worker.js';
 
 /** Wait this long after the last change before telling the hidden copy, so bursts send one message. */
 const STALE_DEBOUNCE_MS = 2_000;
@@ -56,7 +56,7 @@ export async function onActivate() {
     const bridge = createBridge();
     if (isBackgroundWorker()) {
         const api = new ApiClient({ headers: () => bridge.requestHeaders(), role: 'worker' });
-        const memory = new ChatMemory({ api, bridge });
+        const memory = new ChatMemory({ api, bridge, storage: safeSessionStorage() });
         interceptPrompts(memory);
         // Don't await: SillyTavern waits for this hook before it finishes loading.
         bridge.onReady(() => {
@@ -66,7 +66,7 @@ export async function onActivate() {
     }
 
     const api = new ApiClient({ headers: () => bridge.requestHeaders() });
-    const memory = new ChatMemory({ api, bridge });
+    const memory = new ChatMemory({ api, bridge, storage: safeSessionStorage() });
     interceptPrompts(memory);
     const panel = new SettingsPanel({ api, bridge, memory });
     /** @type {Record<string, any> | null} */

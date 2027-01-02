@@ -1,6 +1,8 @@
 // @ts-check
 import { describe, expect, it } from 'vitest';
-import { isShorter, notesPrompt, parseNotes, planCondense, planRead, readableMessages, renderNotes } from '../notes.js';
+import {
+    hasWords, isShorter, looksCutOff, notesPrompt, parseNotes, planCondense, planRead, readableMessages, renderNotes, resumeAt,
+} from '../notes.js';
 
 const LONDON = 'Europe/London';
 const at = (/** @type {string} */ iso) => Date.parse(iso);
@@ -44,6 +46,18 @@ describe('planRead', () => {
 
     it('never stops between messages with the same time, which old chats have', () => {
         expect(planRead(chat(130, 7), null, { atLeast: 1, holdBack: 0 })).toEqual({ from: 0, to: 63 });
+    });
+
+    it('reads fewer at once when asked to', () => {
+        expect(planRead(chat(500), null, { atLeast: 20, holdBack: 6, atMost: 15 })).toEqual({ from: 0, to: 15 });
+        expect(planRead(chat(25), null, { atLeast: 20, holdBack: 6, atMost: 15 })).toBeNull(); // still waits for enough
+    });
+
+    it('carries on after the last message that was dealt with, but never between two with the same time', () => {
+        expect(resumeAt(chat(60), 0, 17)).toBe(17);
+        expect(resumeAt(chat(60), 0, 60)).toBe(60);
+        expect(resumeAt(chat(60, 7), 0, 17)).toBe(14);
+        expect(resumeAt(chat(60, 7), 14, 17)).toBe(14);
     });
 
     it('carries on from the right place after messages are deleted', () => {
@@ -99,6 +113,44 @@ describe('parseNotes', () => {
         expect(parseNotes('NOTHING.', sources)).toEqual({ notes: [], upTo: 0 });
         expect(parseNotes('Alice got home.', sources)).toBeNull();
         expect(parseNotes('#9 Made up.', sources)).toBeNull();
+    });
+});
+
+describe('answers that were cut off', () => {
+    const sources = Array.from({ length: 60 }, (_, i) => ({ at: HOME + i * 60_000 }));
+    const texts = (/** @type {string} */ raw) => {
+        const read = parseNotes(raw, sources, true);
+        return read && { notes: read.notes.map((note) => note.text), upTo: read.upTo };
+    };
+
+    it.each([
+        ['leaves out the unfinished line, and carries on from its message', '#3 Alice got home.\n#17 Alice agreed to meet Sa', ['Alice got home.'], 16],
+        ['knows what came before the unfinished line held nothing to note', '#12 Alice agr', [], 11],
+        ['only trusts finished lines if the next number is missing', '#3 Alice got home.\n#', ['Alice got home.'], 3],
+        ['or might be unfinished itself', '#3 Alice got home.\n#1', ['Alice got home.'], 3],
+        ['leaves notes out of order to the next read', '#3 One.\n#30 Two.\n#12 Thr', ['One.'], 11],
+    ])('%s', (_name, raw, notes, upTo) => {
+        expect(texts(raw)).toEqual({ notes, upTo });
+    });
+
+    it.each([['#'], [''], ['#1 Alice got ho'], ['<think>\n#5 says Alice got home.\n#6 is'], ['<think>hmm</think>\n#']])('gets nothing from %j', (raw) => {
+        expect(texts(raw)).toBeNull();
+    });
+
+    it('never takes unfinished thinking for notes, even if nobody said it was cut off', () => {
+        expect(parseNotes('<think>\n#5 says Alice got home.\n', sources)).toBeNull();
+        expect(hasWords('<think>\n#5 says Alice got home.\n')).toBe(false);
+        expect(hasWords('#')).toBe(false);
+        expect(hasWords('#1 Alice')).toBe(true);
+    });
+
+    it('can tell from the text, unless the AI never ends its lines', () => {
+        expect(looksCutOff('#3 Alice got home.\n#17 Alice agreed to meet Sa')).toBe(true);
+        expect(looksCutOff('#3 Alice got home.\n#17 Alice agreed to meet Sam.')).toBe(false);
+        expect(looksCutOff('#3 Alice got home\n#17 Alice agreed to meet Sam')).toBe(false);
+        expect(looksCutOff('#3 \u5979\u5230\u5bb6\u4e86\u3002\n#17 \u5979\u7b54\u5e94\u4e86\u3002')).toBe(false);
+        expect(looksCutOff('#3 Alice got home')).toBe(false);
+        expect(looksCutOff('')).toBe(false);
     });
 });
 

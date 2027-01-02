@@ -92,6 +92,7 @@ Before starting: SillyTavern is running with a working AI connection, WhatsChat 
 - [ ] Open **What the character remembers** on a contact and click **Write notes now**. Notes appear, and their times match the messages they're about.
 - [ ] Change one note and delete another. Close and reopen the list: both changes are still there.
 - [ ] Keep chatting for 30 messages or so. New notes appear by themselves.
+- [ ] With a reasoning model, do the same with SillyTavern's response length set low (e.g. 300). Notes are still written.
 - [ ] Your own chats with other characters aren't affected.
 
 ## Shutdown

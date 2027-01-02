@@ -129,7 +129,7 @@ export function startWorker(deps) {
 }
 
 /** @returns {SmallStorage | undefined} */
-function safeSessionStorage() {
+export function safeSessionStorage() {
     try {
         return globalThis.sessionStorage;
     } catch {

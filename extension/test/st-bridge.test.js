@@ -79,7 +79,10 @@ function fakeSillyTavern() {
         reloadCurrentChat: vi.fn(() => Promise.resolve()),
         chatMetadata: /** @type {Record<string, unknown>} */ ({}),
         timestampToMoment: (/** @type {string} */ date) => ({ valueOf: () => Date.parse(date) }),
-        generateRaw: vi.fn(() => Promise.resolve(/** @type {string | undefined} */ ('#1 Alice got home.'))),
+        getTokenCountAsync: vi.fn(() => Promise.resolve(1_000)),
+        /** @type {import('vitest').Mock<(options: { responseLength: number }) => Promise<any>>} */
+        generateRawData: vi.fn(() => Promise.resolve({ choices: [{ message: { content: '#1 Alice got home.' }, finish_reason: 'stop' }] })),
+        extractMessageFromData: (/** @type {any} */ data) => data?.choices?.[0]?.message?.content ?? data?.content ?? '',
         generateQuietPrompt: vi.fn(() => Promise.resolve(/** @type {string | undefined} */ ('morning!'))),
         saveReply: vi.fn((/** @type {{ getMessage: string }} */ { getMessage }) => {
             state.chat.push({ name: 'Seraphina', is_user: false, is_system: false, mes: getMessage });
@@ -103,6 +106,9 @@ function fakeSillyTavern() {
         }),
         is_send_press: false,
         isChatSaving: false,
+        getMaxResponseTokens: vi.fn(() => 300),
+        getMaxContextTokens: vi.fn(() => 128_000),
+        cleanUpMessage: vi.fn((/** @type {{ getMessage: string }} */ { getMessage }) => getMessage.replace('<|im_end|>', '')),
     };
     const fetchImpl = vi.fn(() =>
         Promise.resolve(
@@ -249,12 +255,72 @@ describe('st-bridge', () => {
         await expect(st.bridge.readChat(target)).rejects.toThrow('Sensei - 1');
     });
 
-    it('asks the AI a plain question without the character or the chat', async () => {
-        const st = fakeSillyTavern();
-        expect(await st.bridge.askPlainly({ system: 'rules', user: 'messages' })).toBe('#1 Alice got home.');
-        expect(st.ctx.generateRaw).toHaveBeenCalledWith(expect.objectContaining({ systemPrompt: 'rules', prompt: 'messages', trimNames: false }));
-        st.ctx.generateRaw.mockResolvedValueOnce(undefined);
-        await expect(st.bridge.askPlainly({ system: '', user: '' })).rejects.toThrow('API is connected');
+    describe('asking the AI a plain question', () => {
+        const ASK = { system: 'rules', user: 'messages' };
+        /** The limit of each request that was made. @param {ReturnType<typeof fakeSillyTavern>} st */
+        const limits = (st) => st.ctx.generateRawData.mock.calls.map(([options]) => options.responseLength);
+
+        it('sends just the question, and tidies the answer as SillyTavern would', async () => {
+            const st = fakeSillyTavern();
+            st.ctx.generateRawData.mockResolvedValueOnce({ choices: [{ message: { content: '#1 Alice got home.<|im_end|>' }, finish_reason: 'stop' }] });
+            expect(await st.bridge.askPlainly(ASK)).toEqual({ text: '#1 Alice got home.', cutOff: false, limit: 8192 });
+            expect(st.ctx.generateRawData).toHaveBeenCalledWith({ systemPrompt: 'rules', prompt: 'messages', responseLength: 8192 });
+            expect(st.script.cleanUpMessage).toHaveBeenCalledWith(expect.objectContaining({ trimNames: false, displayIncompleteSentences: true }));
+        });
+
+        it.each([
+            ['a short limit of the user\u2019s is raised, so there\u2019s room to think', 300, 128_000, 8_192],
+            ['a longer one is used as it is', 20_000, 128_000, 20_000],
+            ['neither may push the question out of a small context', 300, 8_192, 7_092],
+            ['even if that\u2019s less than the user allows for replies', 20_000, 16_384, 15_284],
+        ])('%s', async (_name, own, context, expected) => {
+            const st = fakeSillyTavern();
+            st.script.getMaxResponseTokens.mockReturnValue(own);
+            st.script.getMaxContextTokens.mockReturnValue(context);
+            expect((await st.bridge.askPlainly(ASK)).limit).toBe(expected);
+            expect(limits(st)).toEqual([expected]);
+        });
+
+        it('doesn\u2019t pay for a question that leaves no room for the answer', async () => {
+            const st = fakeSillyTavern();
+            st.script.getMaxContextTokens.mockReturnValue(1_200);
+            expect(await st.bridge.askPlainly(ASK)).toEqual({ text: '', cutOff: true, limit: 0 });
+            expect(st.ctx.generateRawData).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['OpenAI-style', { choices: [{ message: { content: '#' }, finish_reason: 'length' }] }, true],
+            ['Ollama', { response: '#', done_reason: 'length' }, true],
+            ['llama.cpp', { content: '#', stop_type: 'limit' }, true],
+            ['KoboldCpp', { results: [{ text: '#', finish_reason: 'length' }] }, true],
+            ['Cohere', { message: {}, finish_reason: 'MAX_TOKENS' }, true],
+            ['a finished answer', { choices: [{ finish_reason: 'stop' }] }, false],
+            ['Claude and Gemini, where SillyTavern leaves it out', { choices: [{ message: { content: '#' } }] }, null],
+            ['no answer at all', undefined, null],
+        ])('knows if the AI ran out of room: %s', async (_name, data, cutOff) => {
+            const st = fakeSillyTavern();
+            st.ctx.generateRawData.mockResolvedValueOnce(data);
+            expect((await st.bridge.askPlainly(ASK)).cutOff).toBe(cutOff);
+        });
+
+        it('asks for less if the AI service doesn\u2019t allow that much', async () => {
+            for (const refusal of [new Error('Bad Request'), { error: true, response: 'max_tokens is too large' }]) {
+                const st = fakeSillyTavern();
+                st.ctx.generateRawData.mockRejectedValueOnce(refusal);
+                expect((await st.bridge.askPlainly(ASK)).limit).toBe(2_048);
+                expect(limits(st)).toEqual([8_192, 2_048]);
+            }
+        });
+
+        it('doesn\u2019t ask again after other errors, or with the same limit', async () => {
+            const st = fakeSillyTavern();
+            st.ctx.generateRawData.mockRejectedValueOnce(new Error('Bad Gateway'));
+            await expect(st.bridge.askPlainly(ASK)).rejects.toThrow('Bad Gateway');
+            st.script.getMaxResponseTokens.mockReturnValue(20_000);
+            st.ctx.generateRawData.mockRejectedValueOnce(new Error('Bad Request'));
+            await expect(st.bridge.askPlainly(ASK)).rejects.toThrow('Bad Request');
+            expect(limits(st)).toEqual([8_192, 20_000]);
+        });
     });
 
     it('injects the note in-chat as a system message, only while active', async () => {

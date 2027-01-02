@@ -168,6 +168,7 @@ To read them, open **What the character remembers** on a contact. Tap a note to 
 - **Dates in character cards and author's notes** (`{{time}}`, `{{date}}`) follow that time zone too when background replies are on. They don't follow a contact's own time zone. If the two differ, the character is told that the contact's time is the right one.
 - **Nothing is added to your chats.** The times and notes only go into what the AI reads, so you won't see them in SillyTavern.
 - **It costs about one extra AI request per 20 messages.** A long existing chat is caught up a part at a time, with one extra request after each reply, or all at once with **Write notes now**.
+- **New texts wait while notes are being written**, as SillyTavern does one thing at a time here. With a model that thinks for a long time, that can be a few minutes.
 - **Turn off SillyTavern's own Summarize** for these chats. Its summaries have no times, so the two can disagree.
 - **Don't combine it with an extension that gives the story its own clock.** These chats run on real time.
 - Notes don't change when you edit or delete old messages. Change the note, or use **Start again**.
@@ -228,7 +229,9 @@ Everything WhatsChat stores is in `plugins/whatschat/data/` (or the folder named
 | "The reply … wasn't sent (it was empty …)" | After removing narration and formatting, nothing was left. Try the instruction note, or a different style. |
 | A character never texts first | Look at the line under the contact. It must have been messaged first, and it may simply have chosen not to. Click **Try now** to test. "It couldn't be asked" means SillyTavern isn't connected to the AI. |
 | The character has the time wrong | Check **Your time zone** under **Time and memory**, and the contact's own time zone if it has one. Then click **Save**. |
-| No notes appear | They start once about 26 messages have built up. Click **Write notes now** to see what goes wrong, if anything. "The AI's answer wasn't in the form asked for" usually means the model is too small for the job. |
+| No notes appear | They start once about 26 messages have built up. Click **Write notes now** to see what goes wrong, if anything. After a failure, WhatsChat waits for 10 more messages and then reads fewer at once. |
+| Notes: "The AI ran out of room while thinking" | The AI's thinking counts towards its response length, and it used all of it before writing anything. Notes get your own response length, or 8192 tokens if yours is shorter, as far as the context size allows. In SillyTavern's AI settings, lower **Reasoning Effort**, or raise the response length above the number in the message. If it's already higher, raise the context size. Then click **Write notes now**. |
+| Notes: "The AI's answer wasn't in the form asked for" | The AI answered but didn't follow the instructions. Click **Write notes now** to try again. If it keeps happening, use a different model. |
 | Background: "Chromium is not installed" | In `plugins/whatschat`, run `npm run browser:install` as the user that runs SillyTavern, then click **Try again**. |
 | Background: "Chromium is missing system libraries" | Run `sudo env "PATH=$PATH" npm run browser:deps` once in `plugins/whatschat`, then **Try again**. |
 | Background: "SillyTavern asks for a username and password" / "didn't accept the login" | Enter or fix the login under **SillyTavern login and advanced options**. WhatsChat doesn't keep retrying a wrong password, so SillyTavern won't lock this machine out. |

@@ -39,7 +39,7 @@ export function fakeBridge(overrides = {}) {
         setMemories: vi.fn(),
         messageTime: (message) => (message.send_date ? Date.parse(message.send_date) : null),
         readChat: vi.fn(() => Promise.resolve({ messages: [], characterName: 'Seraphina' })),
-        askPlainly: vi.fn(() => Promise.resolve('NOTHING')),
+        askPlainly: vi.fn(() => Promise.resolve({ text: 'NOTHING', cutOff: false, limit: 8192 })),
         generateReply: vi.fn(() => {
             log.push('generateReply');
             return Promise.resolve('Seraphina: hello!');

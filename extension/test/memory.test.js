@@ -115,13 +115,19 @@ describe('ChatMemory before a prompt', () => {
 });
 
 describe('ChatMemory writing notes', () => {
-    /** @param {{ count: number, view?: any, answer?: (prompt: any) => string }} options */
-    function setup({ count, view, answer = () => '#1 Alice got home.' }) {
+    /** An answer to a request with the usual room. @param {string} text @param {boolean | null} [cutOff] */
+    const said = (text, cutOff = false) => ({ text, cutOff, limit: 8192 });
+
+    /** @param {{ count: number, view?: any, storage?: any, answer?: (prompt: any) => string | ReturnType<typeof said> }} options */
+    function setup({ count, view, storage, answer = () => '#1 Alice got home.' }) {
         const api = fakeNotes(view);
         const messages = Array.from({ length: count }, (_, i) => message(`text ${String(i)}`, HOME + i * 60_000, i % 2 === 0));
-        const askPlainly = vi.fn((/** @type {any} */ prompt) => Promise.resolve(answer(prompt)));
+        const askPlainly = vi.fn((/** @type {any} */ prompt) => {
+            const text = answer(prompt);
+            return Promise.resolve(typeof text === 'string' ? said(text) : text);
+        });
         const { bridge } = fakeBridge({ askPlainly, readChat: vi.fn(() => Promise.resolve({ messages, characterName: 'Seraphina' })) });
-        return { api, bridge, askPlainly, messages, memory: new ChatMemory({ api, bridge, now: () => NOW }) };
+        return { api, bridge, askPlainly, messages, memory: new ChatMemory({ api, bridge, storage, now: () => NOW }) };
     }
 
     it('waits until enough has built up, then notes it with the time of the message', async () => {
@@ -181,7 +187,7 @@ describe('ChatMemory writing notes', () => {
         const { api, askPlainly, memory } = setup({ count: 200 });
         askPlainly.mockImplementationOnce(() => {
             api.state.readTo = HOME + 500;
-            return Promise.resolve('#1 Alice got home.');
+            return Promise.resolve(said('#1 Alice got home.'));
         });
         expect(await memory.catchUp(CHAT)).toBe(0);
         expect(api.state.notes).toEqual([]);
@@ -207,5 +213,113 @@ describe('ChatMemory writing notes', () => {
         expect(api.state.notes[0]).toMatchObject({ at: HOME - 40 * 86_400_000, until: HOME - 26 * 86_400_000, text: 'A quiet few weeks.' });
         expect(api.state.notes.slice(1, -1).map((/** @type {any} */ n) => n.id)).toEqual(notes.slice(15).map((n) => n.id));
         expect(api.state.notes.at(-1)).toMatchObject({ at: HOME, text: 'Alice got home.' });
+    });
+
+    describe('when the AI runs out of room', () => {
+        /** How many numbered messages each request held. @param {ReturnType<typeof setup>} s */
+        const sizes = (s) => s.askPlainly.mock.calls.map(([prompt]) => prompt.user.match(/^#\d+ \[/gm)?.length);
+        /** Each message's position in the chat, counted from 1. @param {number} n */
+        const sentAt = (n) => HOME + (n - 1) * 60_000;
+        const warning = () => String(vi.mocked(console.warn).mock.lastCall?.[1]);
+
+        it('says so, instead of blaming the model', async () => {
+            const s = setup({ count: 66, answer: () => said('#', true) });
+            await s.memory.afterReply(CHAT);
+            expect(s.api.state).toMatchObject({ readTo: null, notes: [] });
+            expect(warning()).toMatch(/The AI ran out of room while thinking.*8192 tokens.*reasoning effort.*response length/);
+            expect(warning()).not.toContain('model');
+            await expect(s.memory.catchUp(CHAT)).rejects.toThrow('ran out of room');
+        });
+
+        it('is less certain if the AI service didn\u2019t say', async () => {
+            for (const answer of [said('#', null), said('', null), said('<think>Alice got home, so', null), said('', false)]) {
+                await setup({ count: 66, answer: () => answer }).memory.afterReply(CHAT);
+                expect(warning()).toContain('The AI probably ran out of room while thinking');
+            }
+            await setup({ count: 66, answer: () => said('Alice got home.', null) }).memory.afterReply(CHAT);
+            expect(warning()).toContain("wasn't in the form asked for");
+        });
+
+        it('says if the messages don\u2019t even fit', async () => {
+            await setup({ count: 66, answer: () => ({ text: '', cutOff: true, limit: 0 }) }).memory.afterReply(CHAT);
+            expect(warning()).toContain('Raise the context size');
+        });
+
+        it('reads fewer messages on each retry, until it works', async () => {
+            const s = setup({ count: 200 });
+            for (const expected of [60, 30, 15, 7, 5, 5]) {
+                s.askPlainly.mockResolvedValueOnce(said('#', true));
+                await expect(s.memory.catchUp(CHAT)).rejects.toThrow();
+                expect(sizes(s).at(-1)).toBe(expected);
+            }
+            expect(s.api.state.readTo).toBeNull();
+            await s.memory.catchUp(CHAT);
+            expect(s.api.state.readTo).toBe(sentAt(200)); // nothing was skipped
+            expect(new Set(sizes(s).slice(6))).toEqual(new Set([5]));
+        });
+
+        it('halves what it really asked about, not the most it might have', async () => {
+            const s = setup({ count: 26, answer: () => said('#', true) });
+            await s.memory.afterReply(CHAT);
+            for (let i = 26; i < 36; i++) s.messages.push(message('more', sentAt(i + 1)));
+            await s.memory.afterReply(CHAT);
+            expect(sizes(s)).toEqual([20, 10]);
+        });
+
+        it('remembers that after the page reloads, as the hidden copy does after every quiet spell', async () => {
+            /** @type {Map<string, string>} */
+            const saved = new Map();
+            const storage = { getItem: (/** @type {string} */ key) => saved.get(key) ?? null, setItem: (/** @type {string} */ key, /** @type {string} */ value) => void saved.set(key, value) };
+            await setup({ count: 66, storage, answer: () => said('#', true) }).memory.afterReply(CHAT);
+
+            const reloaded = setup({ count: 75, storage });
+            await reloaded.memory.afterReply(CHAT);
+            expect(reloaded.askPlainly).not.toHaveBeenCalled();
+            reloaded.messages.push(message('more', sentAt(76)));
+            await reloaded.memory.afterReply(CHAT);
+            expect(sizes(reloaded)).toEqual([30]);
+        });
+
+        it('doesn\u2019t read less because the connection failed', async () => {
+            const s = setup({ count: 200 });
+            s.askPlainly.mockRejectedValueOnce(new Error('Bad Gateway'));
+            await expect(s.memory.catchUp(CHAT)).rejects.toThrow('Bad Gateway');
+            await s.memory.catchUp(CHAT);
+            expect(sizes(s)).toEqual([60, 60, 60, 60, 20]);
+        });
+
+        it.each([['the AI service says so', true], ['only the text shows it', null]])(
+            'keeps what it finished and reads the rest again, when %s', async (_name, cutOff) => {
+                const s = setup({ count: 66 });
+                s.askPlainly.mockResolvedValueOnce(said('#3 Alice got home.\n#17 Alice agreed to meet Sa', cutOff));
+                await s.memory.afterReply(CHAT);
+                expect(s.api.state.readTo).toBe(sentAt(16));
+                expect(s.api.state.notes).toEqual([{ id: 'n1', at: sentAt(3), text: 'Alice got home.' }]);
+
+                s.askPlainly.mockResolvedValueOnce(said('#1 Alice agreed to meet Sam on Sunday.'));
+                await s.memory.afterReply(CHAT);
+                expect(sizes(s)).toEqual([60, 30]);
+                expect(s.api.state.notes[1]).toMatchObject({ at: sentAt(17), text: 'Alice agreed to meet Sam on Sunday.' });
+            });
+
+        it('doesn\u2019t skip messages that share a time with the last one it finished', async () => {
+            const s = setup({ count: 66 });
+            for (const i of [14, 15, 16, 17]) s.messages[i] = message(`same time ${String(i)}`, sentAt(15));
+            s.askPlainly.mockResolvedValueOnce(said('#3 Alice got home.\n#16 Alice laughed.\n#17 Alice agr', true));
+            await s.memory.afterReply(CHAT);
+            expect(s.api.state.readTo).toBe(sentAt(14));
+            expect(s.api.state.notes.map((/** @type {any} */ n) => n.text)).toEqual(['Alice got home.']); // #16 comes again
+        });
+
+        it('doesn\u2019t lose old notes when shortening them is cut off', async () => {
+            const notes = Array.from({ length: 40 }, (_, i) => ({ id: `old${String(i)}`, at: HOME - (40 - i) * 86_400_000, text: 'x'.repeat(190) }));
+            const s = setup({
+                count: 30, view: { notes },
+                answer: (prompt) => (prompt.system.includes('grown too long') ? said('#1-9 A quiet week.\n#10-15 Alice start', true) : '#1 Alice got home.'),
+            });
+            await s.memory.afterReply(CHAT);
+            expect(s.api.state.notes[0].text).toBe('A quiet week.');
+            expect(s.api.state.notes.slice(1, -1).map((/** @type {any} */ n) => n.id)).toEqual(notes.slice(9).map((n) => n.id));
+        });
     });
 });

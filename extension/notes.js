@@ -10,7 +10,7 @@
 import { describeDuration, localTime, shortDate, shortDateTime, withoutTimes } from './times.js';
 
 /** One read covers at most this much, so it fits even in a small context. */
-const MAX_MESSAGES = 60;
+export const MAX_MESSAGES = 60;
 const MAX_CHARS = 12_000;
 const MAX_MESSAGE_CHARS = 2_000;
 /** Messages and notes shown for context before the new ones. */
@@ -53,16 +53,17 @@ export function readableMessages(messages, times) {
  * The next part of the chat to read, or null if there isn't enough yet.
  * @param {ReadableMessage[]} messages
  * @param {number | null} readTo Everything sent up to then has been read
- * @param {{ atLeast: number, holdBack: number }} options `holdBack`: leave this many of the newest
+ * @param {{ atLeast: number, holdBack: number, atMost?: number }} options `holdBack`: leave this
+ *   many of the newest. `atMost`: read no more than this many at once
  * @returns {{ from: number, to: number } | null}
  */
-export function planRead(messages, readTo, { atLeast, holdBack }) {
+export function planRead(messages, readTo, { atLeast, holdBack, atMost = MAX_MESSAGES }) {
     const from = firstUnread(messages, readTo);
     const end = messages.length - holdBack;
     if (end - from < Math.max(1, atLeast)) return null;
     let to = from;
     let chars = 0;
-    while (to < end && to - from < MAX_MESSAGES) {
+    while (to < end && to - from < atMost) {
         chars += messages[to]?.text.length ?? 0;
         if (chars > MAX_CHARS && to > from) break;
         to++;
@@ -75,6 +76,16 @@ export function planRead(messages, readTo, { atLeast, holdBack }) {
 /** @param {ReadableMessage[]} messages @param {number | null} readTo */
 export function firstUnread(messages, readTo) {
     return readTo === null ? 0 : messages.findLastIndex((m) => m.at <= readTo) + 1;
+}
+
+/**
+ * Where to carry on reading if the AI only got as far as `to`. Like planRead, never between
+ * messages that share a time.
+ * @param {ReadableMessage[]} messages @param {number} from @param {number} to
+ */
+export function resumeAt(messages, from, to) {
+    while (to > from && messages[to]?.at === messages[to - 1]?.at) to--;
+    return to;
 }
 
 const LINE_RULES = `Write one line for each thing worth remembering, starting with the number of the message it comes from:
@@ -153,17 +164,23 @@ export function isShorter(shorter, original) {
 /**
  * Read the AI's lines. Each one takes its time from the numbered things it says it comes from;
  * lines without a valid number are left out.
+ *
+ * If the answer was cut off, its last line is unfinished and left out too, along with anything
+ * after the point where that line belongs.
  * @param {string} raw
  * @param {{ at: number, until?: number }[]} sources What #1, #2… were
- * @returns {{ notes: NewNote[], upTo: number } | null} `upTo`: the highest number it used. null if
- *   the answer can't be understood
+ * @param {boolean} [cutOff]
+ * @returns {{ notes: NewNote[], upTo: number } | null} `upTo`: the highest number it used or, if
+ *   it was cut off, the last one it had finished with. null if the answer can't be understood
  */
-export function parseNotes(raw, sources) {
-    const text = withoutReasoning(raw);
-    /** @type {NewNote[]} */
-    const notes = [];
+export function parseNotes(raw, sources, cutOff = false) {
+    const text = answerText(raw);
+    const lines = text.split('\n');
+    const unfinished = cutOff ? lines.pop() : undefined;
+    /** @type {{ first: number, note: NewNote }[]} */
+    let found = [];
     let upTo = 0;
-    for (const line of text.split('\n')) {
+    for (const line of lines) {
         const match = /^[\s\-*\u2022[(]*#(\d+)(?:[-\u2013]#?(\d+)(?=[\s\]):.,*]))?[\])*]*\s*[:.\-\u2013|]?\s*(.+)$/.exec(line);
         if (!match) continue;
         const first = sources[Number(match[1]) - 1];
@@ -173,9 +190,32 @@ export function parseNotes(raw, sources) {
         upTo = Math.max(upTo, Number(match[1]), Number(match[2] ?? 0));
         const at = Math.min(first.at, last.at);
         const until = Math.max(first.until ?? first.at, last.until ?? last.at);
-        notes.push({ at, ...(until - at >= RANGE_MS ? { until } : {}), text: note });
+        found.push({ first: Number(match[1]), note: { at, ...(until - at >= RANGE_MS ? { until } : {}), text: note } });
     }
-    return notes.length > 0 || /^\W*nothing\W*$/im.test(text) ? { notes, upTo } : null;
+    const next = Number(/^[\s\-*\u2022[(]*#(\d+)\D/.exec(unfinished ?? '')?.[1] ?? 0);
+    if (sources[next - 1]) {
+        upTo = next - 1;
+        found = found.filter(({ first }) => first <= upTo);
+    }
+    const notes = found.map(({ note }) => note);
+    return upTo > 0 || /^\W*nothing\W*$/im.test(text) ? { notes, upTo } : null;
+}
+
+/**
+ * For AI services that don't say whether the answer was cut off: does it stop partway through a
+ * line, when its other lines all end properly?
+ * @param {string} raw
+ */
+export function looksCutOff(raw) {
+    const lines = answerText(raw).split('\n').map((line) => line.trim()).filter((line) => line !== '');
+    const last = lines.pop();
+    const ends = (/** @type {string} */ line) => /\p{P}$/u.test(line);
+    return last !== undefined && lines.length > 0 && lines.every(ends) && !ends(last);
+}
+
+/** Whether the answer has any words in it, apart from thinking. @param {string} raw */
+export function hasWords(raw) {
+    return /\p{L}/u.test(answerText(raw));
 }
 
 /**
@@ -251,6 +291,13 @@ function cleanMessage(text) {
 /** @param {string} text */
 function tidyNote(text) {
     return withoutTimes(text.replace(/\*\*|__|`/g, '')).replace(/\s+/g, ' ').trim().slice(0, MAX_NOTE_CHARS).trim();
+}
+
+/** Leaves out the AI's thinking, even if it never got to the end of it. @param {string} raw */
+function answerText(raw) {
+    return withoutReasoning(raw)
+        .replace(/<(think|thinking|reasoning|reflection)>[\s\S]*$/i, '')
+        .trim();
 }
 
 /** @param {string} text */

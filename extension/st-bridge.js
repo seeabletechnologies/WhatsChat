@@ -19,8 +19,19 @@ const IN_CHAT = 1;
 const SYSTEM_ROLE = 0;
 /** A text that reached SillyTavern this long after it was sent keeps its own time. */
 const LATE_MS = 60_000;
-/** Room for the AI's answer to a plain question, including any thinking it does first. */
-const PLAIN_ANSWER_TOKENS = 2_048;
+/**
+ * Room for the AI's answer to a plain question, unless the user allows more for replies. AI
+ * services count any thinking the AI does first towards this.
+ */
+const ANSWER_TOKENS = 8_192;
+/** If the AI service refuses that much, ask for this instead (or the user's own limit). */
+const MODEST_ANSWER_TOKENS = 2_048;
+/** Don't bother asking if the question leaves less than this for the answer. */
+const LEAST_ANSWER_TOKENS = 256;
+/** SillyTavern's token counts are estimates for many models. */
+const TOKEN_MARGIN = 1.1;
+/** How services report a limit they don't allow. SillyTavern often passes on only "Bad Request". */
+const REFUSED = /bad request|unprocessable|token/i;
 
 /**
  * @typedef {{ kind: 'character', characterAvatar: string, chatFile: string | null }
@@ -29,6 +40,9 @@ const PLAIN_ANSWER_TOKENS = 2_048;
  * @typedef {{ chatFile: string, characterName: string }} OpenedChat
  * @typedef {{ avatar: string, name: string }} CharacterInfo
  * @typedef {'info' | 'success' | 'warning' | 'error'} NoticeLevel
+ * @typedef {{ text: string, cutOff: boolean | null, limit: number }} PlainAnswer `cutOff`: whether
+ *   the AI ran out of room, or null if the AI service didn't say. `limit`: the room it had, in
+ *   tokens, or 0 if the question left none and wasn't asked.
  */
 
 /**
@@ -48,8 +62,8 @@ const PLAIN_ANSWER_TOKENS = 2_048;
  * @property {(message: { send_date?: string }) => number | null} messageTime When a message was sent.
  * @property {(target: { characterAvatar: string, chatFile: string }) => Promise<{ messages: STChatMessage[], characterName: string }>} readChat
  *   Read a saved chat without opening it.
- * @property {(prompt: { system: string, user: string }) => Promise<string>} askPlainly Ask the AI
- *   something on its own, without the character or the open chat.
+ * @property {(prompt: { system: string, user: string }) => Promise<PlainAnswer>} askPlainly Ask the
+ *   AI something on its own, without the character or the open chat. The answer can be empty.
  * @property {() => Promise<string>} generateReply Generate the character's reply and return its text.
  * @property {(prompt: string) => Promise<string>} askQuietly Ask the character something with the
  *   whole chat in view, without adding the question or the answer to the chat.
@@ -267,16 +281,38 @@ export function createBridge(deps = {}) {
         },
 
         async askPlainly({ system, user }) {
-            const answer = await getContext().generateRaw({
-                systemPrompt: system,
-                prompt: user,
-                responseLength: PLAIN_ANSWER_TOKENS,
-                trimNames: false,
-            });
-            if (typeof answer !== 'string' || answer.trim() === '') {
-                throw new Error('SillyTavern did not produce an answer. Check that an API is connected.');
+            const module = await script();
+            const own = Number(module.getMaxResponseTokens());
+            // The question and the answer share the context. SillyTavern doesn't check that they
+            // fit, and Text Completion servers then quietly drop the start of the question.
+            const question = await getContext().getTokenCountAsync(`${system}\n${user}`);
+            const room = Math.floor(module.getMaxContextTokens() - question * TOKEN_MARGIN);
+            if (room < LEAST_ANSWER_TOKENS) return { text: '', cutOff: true, limit: 0 };
+
+            /** The same as SillyTavern's generateRaw(), which doesn't say why the answer ended. */
+            const ask = async (/** @type {number} */ limit) => {
+                const ctx = getContext();
+                const data = await ctx.generateRawData({ systemPrompt: system, prompt: user, responseLength: limit });
+                const text = module.cleanUpMessage({
+                    getMessage: ctx.extractMessageFromData(data),
+                    isImpersonate: false,
+                    isContinue: false,
+                    displayIncompleteSentences: true,
+                    includeUserPromptBias: false,
+                    trimNames: false,
+                    trimWrongNames: false,
+                });
+                return { text, cutOff: wasCutOff(data), limit };
+            };
+            const limit = Math.min(Math.max(own, ANSWER_TOKENS), room);
+            const modest = Math.min(Math.max(own, MODEST_ANSWER_TOKENS), room);
+            try {
+                return await ask(limit);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : JSON.stringify(error);
+                if (limit === modest || !REFUSED.test(message)) throw error;
+                return ask(modest);
             }
-            return answer;
         },
 
         setNote(note) {
@@ -427,6 +463,18 @@ export function sameChat(a, b) {
     if (a.kind === 'group' && b.kind === 'group') return a.groupId === b.groupId;
     if (a.kind === 'character' && b.kind === 'character') return a.characterAvatar === b.characterAvatar;
     return false;
+}
+
+/**
+ * Whether the AI hit its limit: what OpenAI-style, Ollama, llama.cpp, KoboldCpp and Cohere answers
+ * say about it. SillyTavern leaves it out for Claude and Gemini, which gives null.
+ * @param {any} data
+ */
+function wasCutOff(data) {
+    /** @type {unknown} */
+    const reason =
+        data?.choices?.[0]?.finish_reason ?? data?.done_reason ?? data?.stop_type ?? data?.results?.[0]?.finish_reason ?? data?.finish_reason;
+    return typeof reason === 'string' ? /^(length|model_length|limit|max_tokens)$/i.test(reason) : null;
 }
 
 /**
