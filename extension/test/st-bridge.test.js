@@ -78,6 +78,8 @@ function fakeSillyTavern() {
         }),
         reloadCurrentChat: vi.fn(() => Promise.resolve()),
         chatMetadata: /** @type {Record<string, unknown>} */ ({}),
+        timestampToMoment: (/** @type {string} */ date) => ({ valueOf: () => Date.parse(date) }),
+        generateRaw: vi.fn(() => Promise.resolve(/** @type {string | undefined} */ ('#1 Alice got home.'))),
         generateQuietPrompt: vi.fn(() => Promise.resolve(/** @type {string | undefined} */ ('morning!'))),
         saveReply: vi.fn((/** @type {{ getMessage: string }} */ { getMessage }) => {
             state.chat.push({ name: 'Seraphina', is_user: false, is_system: false, mes: getMessage });
@@ -90,7 +92,7 @@ function fakeSillyTavern() {
     };
     const script = {
         sendMessageAsUser: vi.fn((/** @type {string} */ text) => {
-            const message = { name: 'Lewis', is_user: true, is_system: false, mes: text };
+            const message = { name: 'Lewis', is_user: true, is_system: false, mes: text, send_date: '2027-01-02T19:00:00.000Z' };
             state.chat.push(message);
             return Promise.resolve(message);
         }),
@@ -200,6 +202,59 @@ describe('st-bridge', () => {
         const st = fakeSillyTavern();
         await st.bridge.addUserMessage('hi');
         expect(st.script.sendMessageAsUser).toHaveBeenCalledWith('hi', '');
+    });
+
+    it('keeps the real time of a text that was held up, without putting the chat out of order', async () => {
+        const st = fakeSillyTavern();
+        await st.bridge.addUserMessage('on time', Date.parse('2027-01-02T18:59:30Z'));
+        expect(st.state.chat.at(-1)?.send_date).toBe('2027-01-02T19:00:00.000Z');
+        expect(st.ctx.saveChat).not.toHaveBeenCalled();
+
+        st.state.chat.length = 0;
+        await st.bridge.addUserMessage('im back home', Date.parse('2027-01-02T17:03:00Z'));
+        expect(st.state.chat.at(-1)?.send_date).toBe('2027-01-02T17:03:00.000Z');
+        expect(st.ctx.saveChat).toHaveBeenCalledOnce();
+
+        await st.bridge.addUserMessage('sent before the last one', Date.parse('2027-01-02T16:00:00Z'));
+        expect(st.state.chat.at(-1)?.send_date).toBe('2027-01-02T17:03:00.001Z');
+    });
+
+    it('reads message times, whatever state they are in', () => {
+        const { bridge } = fakeSillyTavern();
+        expect(bridge.messageTime({ send_date: '2027-01-02T17:03:00Z' })).toBe(Date.parse('2027-01-02T17:03:00Z'));
+        expect(bridge.messageTime({ send_date: 'nonsense' })).toBeNull();
+        expect(bridge.messageTime({})).toBeNull();
+    });
+
+    it('puts the notes before the chat and the time after it', () => {
+        const st = fakeSillyTavern();
+        st.bridge.setMemories('notes');
+        st.bridge.setTimeNote('now');
+        expect(st.state.prompts['whatschat_memories']).toMatchObject({ value: 'notes', position: 0, role: 0 });
+        expect(st.state.prompts['whatschat_time']).toMatchObject({ value: 'now', position: 1, depth: 0, role: 0 });
+    });
+
+    it('reads a saved chat without opening it', async () => {
+        const st = fakeSillyTavern();
+        const message = { name: 'Lewis', is_user: true, is_system: false, mes: 'hi' };
+        st.fetchImpl.mockResolvedValueOnce(new Response(JSON.stringify([{ chat_metadata: {} }, message])));
+        const target = { characterAvatar: 'Sensei.png', chatFile: 'Sensei - 1' };
+        expect(await st.bridge.readChat(target)).toEqual({ messages: [message], characterName: 'Coding Sensei' });
+        expect(st.fetchImpl).toHaveBeenCalledWith('/api/chats/get', expect.objectContaining({
+            body: JSON.stringify({ ch_name: 'Coding Sensei', file_name: 'Sensei - 1', avatar_url: 'Sensei.png' }),
+        }));
+        expect(st.ctx.selectCharacterById).not.toHaveBeenCalled();
+
+        st.fetchImpl.mockResolvedValueOnce(new Response('', { status: 500 }));
+        await expect(st.bridge.readChat(target)).rejects.toThrow('Sensei - 1');
+    });
+
+    it('asks the AI a plain question without the character or the chat', async () => {
+        const st = fakeSillyTavern();
+        expect(await st.bridge.askPlainly({ system: 'rules', user: 'messages' })).toBe('#1 Alice got home.');
+        expect(st.ctx.generateRaw).toHaveBeenCalledWith(expect.objectContaining({ systemPrompt: 'rules', prompt: 'messages', trimNames: false }));
+        st.ctx.generateRaw.mockResolvedValueOnce(undefined);
+        await expect(st.bridge.askPlainly({ system: '', user: '' })).rejects.toThrow('API is connected');
     });
 
     it('injects the note in-chat as a system message, only while active', async () => {

@@ -212,3 +212,17 @@ Asked for by the user: half a minute to two minutes after a large gap, and as if
 - **While the chat is open**, each message is marked read as it arrives. This is the one case where something is read before SillyTavern has claimed it; the character was there within the last 3 minutes, so a page was running.
 - **Limits:** kept in memory, so the first message after a restart counts as following a long gap. A "Seen after" override replaces the varying read delay.
 - **Verified in real SillyTavern 1.20.2** with a stand-in for WhatsApp, from choosing it in the panel to timing both kinds of reply.
+
+## 13. Time and memory (added after v1)
+
+Asked for by the user: "im back home" at 5pm loses its time once it's summarised, so the character guesses. They asked for WhatsChat's own summary system, based on their Graph Memory add-on, and already pass dates through the character card and author's notes.
+
+- **Times go in the prompt only.** `generate_interceptor` (manifest.json) hands over copies of the messages, so the saved chat doesn't change, and `send_date` is there for old messages too. Only the contact's texts are stamped: characters copy the format of their own earlier messages. Copied stamps are also removed by the reply cleaner (its pattern and the one in `times.js` must stay in step).
+- **The AI never writes a time.** It answers `#12 text` or `#14-18 text`, and the time is looked up from the numbered message. The same goes for combining long notes, where the numbers refer to the older notes. Notes it didn't get to are kept.
+- **When:** after a reply, if at least `memory.every` messages are unread beyond the newest 6. One part (60 messages or 12,000 characters) per reply, and only if nobody is waiting. A bad answer leaves the place where it was, and isn't tried again until 10 more messages have arrived.
+- **Where:** the server plugin stores notes per chat (`data/notes/<hash>.json`, 0600, atomic writes), so the hidden copy and every tab share them. Each write says where its read started. If another one got there first it's refused, so nothing is noted twice.
+- **Reading a chat** uses `/api/chats/get` and never opens it, so the panel can write notes without moving the user's tab.
+- **The hidden copy runs in the configured time zone**, so `{{time}}` and `{{date}}` in cards and author's notes agree with ours. It restarts when the zone changes.
+- **Late messages:** if the server was off, the message is saved with the time WhatsApp says it was sent, never before the message above it.
+- **Limits:** notes don't follow edits to old messages, but notes later than the chat's last message aren't shown. If the lookup fails or takes too long, the reply goes ahead without times and notes.
+- **Verified in real SillyTavern 1.20.2** with stand-ins for WhatsApp and the AI, with the hidden copy in a different time zone from the server: what the AI was sent, the dated note, an author's note using `{{isotime}}`, the saved chat, and the panel at phone size. Not run in 1.19, where only the source was checked.

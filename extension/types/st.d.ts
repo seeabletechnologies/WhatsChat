@@ -62,6 +62,15 @@ declare global {
         chatMetadata: Record<string, unknown>;
         /** Generate with the full chat in the prompt, without touching the chat. */
         generateQuietPrompt(options: { quietPrompt: string }): Promise<string | undefined>;
+        /** Generate from just this prompt, without the character or the chat. */
+        generateRaw(options: {
+            systemPrompt: string;
+            prompt: string;
+            responseLength?: number;
+            trimNames?: boolean;
+        }): Promise<string | undefined>;
+        /** Reads every date format SillyTavern has used for messages. An unreadable one gives NaN. */
+        timestampToMoment(date: string): { valueOf(): number };
         /** Add a generated message to the chat (does not save it). */
         saveReply(options: { type: string; getMessage: string }): Promise<unknown>;
         /** Remove a message from the chat and the page. */

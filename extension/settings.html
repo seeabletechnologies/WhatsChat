@@ -50,6 +50,22 @@
                 </details>
 
                 <hr>
+                <h4>Time and memory</h4>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="memoryTimes">
+                    <span>Tell the character when each text was sent and what time it is now</span>
+                </label>
+                <label class="checkbox_label">
+                    <input type="checkbox" data-setting="memoryNotes">
+                    <span>Keep dated notes of what happened, so it still knows when the chat gets long</span>
+                </label>
+                <div class="whatschat-timing">
+                    <label><span>Write notes after this many new messages</span><input class="text_pole" type="number" min="5" max="200" step="1" data-setting="memoryEvery"></label>
+                    <label><span>Your time zone</span><input class="text_pole" list="whatschat-time-zones" data-setting="timeZone"></label>
+                </div>
+                <small>Your chats stay as they are: the times and notes are only added to what the AI reads. To read or change a character's notes, open "What the character remembers" on a contact above. Turn off SillyTavern's own Summarize for these chats, because its summaries have no times.</small>
+
+                <hr>
                 <h4>Texting first</h4>
                 <small>Tick "Can text first" on a contact above. Now and then the character is asked whether it would text them, and it can decide not to. It only ever texts people who have already messaged.</small>
                 <label class="checkbox_label">
@@ -69,7 +85,6 @@
                     <label><span>Stop after this many are ignored</span><input class="text_pole" type="number" min="1" max="5" step="1" data-setting="stopAfterUnanswered"></label>
                     <label><span>Never between</span><input class="text_pole" type="time" data-setting="quietStart"></label>
                     <label><span>and</span><input class="text_pole" type="time" data-setting="quietEnd"></label>
-                    <label><span>Your time zone</span><input class="text_pole" list="whatschat-time-zones" data-setting="timeZone"></label>
                 </div>
                 <datalist id="whatschat-time-zones" data-role="time-zones"></datalist>
 
@@ -166,6 +181,15 @@
                 <small data-role="proactive-text"></small>
                 <div class="menu_button" data-action="clear-follow-ups" title="Forget what the character planned to ask about" hidden>Forget these</div>
             </div>
+            <details data-role="notes">
+                <summary>What the character remembers</summary>
+                <small data-role="notes-text"></small>
+                <div class="whatschat-notes" data-role="notes-list"></div>
+                <div class="flex-container">
+                    <div class="menu_button" data-action="write-notes" title="Have the AI read everything that isn't in the notes yet">Write notes now</div>
+                    <div class="menu_button" data-action="restart-notes" title="Delete the notes and read the whole chat again" hidden>Start again</div>
+                </div>
+            </details>
         </div>
     </template>
 </div>

@@ -106,6 +106,32 @@
     min-height: 2.2em;
 }
 
+.whatschat-settings details {
+    margin: 4px 0;
+}
+
+.whatschat-notes {
+    max-height: 50vh;
+    overflow-y: auto;
+}
+
+.whatschat-note {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 0 6px;
+    margin: 6px 0;
+}
+
+.whatschat-note small {
+    grid-column: 1 / -1;
+}
+
+.whatschat-note textarea {
+    min-width: 0;
+    margin: 0;
+}
+
 .whatschat-errors {
     color: var(--warning, #d64545);
 }

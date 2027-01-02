@@ -23,6 +23,8 @@ export interface LaunchOptions {
     executablePath?: string;
     /** Sent if SillyTavern asks for HTTP basic auth. */
     httpCredentials?: { username: string; password: string };
+    /** What the page takes as its local time zone, instead of the server's. */
+    timeZone?: string;
     logger: Logger;
 }
 

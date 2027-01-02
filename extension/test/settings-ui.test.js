@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import html from '../settings.html?raw';
 import { SettingsPanel } from '../settings-ui.js';
-import { fakeBridge } from './fakes.js';
+import { fakeBridge, fakeMemory } from './fakes.js';
 
 const CONFIG = {
     version: 1,
@@ -21,6 +21,15 @@ const CONFIG = {
         checkIns: true, dailyMoments: true, followUps: true, maxPerDay: 2, minGapMs: 10800000, stopAfterUnanswered: 2,
         quietStart: '22:00', quietEnd: '08:00', checkInAfterMs: { min: 28800000, max: 86400000 }, dailyChance: 0.6, timeZone: '',
     },
+    memory: { times: true, notes: true, every: 20 },
+};
+
+const NOTES = {
+    linked: true, timeZone: 'Europe/London', times: true, keep: true, every: 20, readTo: 2,
+    notes: [
+        { id: 'a', at: Date.parse('2027-01-01T21:15:00Z'), text: 'Alice started a new job.' },
+        { id: 'b', at: Date.parse('2027-01-02T17:03:00Z'), text: 'Alice got home.' },
+    ],
 };
 
 /** @type {SettingsPanel} */
@@ -29,12 +38,18 @@ let panel;
 let api;
 /** @type {HTMLElement} */
 let container;
+/** @type {ReturnType<typeof fakeMemory>} */
+let memory;
 
 beforeEach(async () => {
     document.body.innerHTML = '<div id="extensions_settings2"></div>';
     container = /** @type {HTMLElement} */ (document.getElementById('extensions_settings2'));
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(html))));
+    memory = fakeMemory();
     api = {
+        getNotes: vi.fn(() => Promise.resolve(NOTES)),
+        changeNotes: vi.fn(() => Promise.resolve({ ok: true, chat: { readTo: null, notes: [] } })),
+        clearNotes: vi.fn(() => Promise.resolve({ ok: true })),
         qr: vi.fn(() => Promise.resolve({ qr: 'data:image/png;base64,AAAA' })),
         saveConfig: vi.fn((/** @type {any} */ config) => Promise.resolve(config)),
         saveLogin: vi.fn((/** @type {string} */ username) => Promise.resolve({ username, passwordSet: true })),
@@ -45,7 +60,7 @@ beforeEach(async () => {
         disconnect: vi.fn(() => Promise.resolve({})),
         logout: vi.fn(() => Promise.resolve({})),
     };
-    panel = new SettingsPanel({ api, bridge: fakeBridge().bridge });
+    panel = new SettingsPanel({ api, bridge: fakeBridge().bridge, memory });
     await panel.mount(container);
     panel.showConfig(structuredClone(CONFIG));
     await flush();
@@ -260,7 +275,7 @@ describe('SettingsPanel', () => {
     it('never saves a form it could not fill in', async () => {
         const older = /** @type {Record<string, any>} */ (structuredClone(CONFIG));
         delete older['proactive'];
-        panel = new SettingsPanel({ api, bridge: fakeBridge().bridge });
+        panel = new SettingsPanel({ api, bridge: fakeBridge().bridge, memory });
         container.replaceChildren();
         await panel.mount(container);
         expect(() => { panel.showConfig(older); }).toThrow();
@@ -272,7 +287,7 @@ describe('SettingsPanel', () => {
 
     it('is never empty without saying why', async () => {
         const visible = () => ['loading', 'notice', 'form'].filter((role) => !$(`[data-role="${role}"]`).hidden);
-        panel = new SettingsPanel({ api, bridge: fakeBridge().bridge });
+        panel = new SettingsPanel({ api, bridge: fakeBridge().bridge, memory });
         container.replaceChildren();
         await panel.mount(container);
         expect(visible()).toEqual(['loading']);
@@ -292,5 +307,72 @@ describe('SettingsPanel', () => {
         $('[data-action="logout"]').click();
         await flush();
         expect(api.logout).toHaveBeenCalledOnce();
+    });
+
+    describe('notes', () => {
+        const CHAT = { characterAvatar: 'Seraphina.png', chatFile: 'Seraphina - WhatsApp' };
+
+        async function openNotes() {
+            /** @type {HTMLDetailsElement} */ (/** @type {unknown} */ ($('[data-role="notes"]'))).open = true;
+            await flush();
+            await flush();
+        }
+
+        it('lists a contact\u2019s notes with their times, newest first', async () => {
+            await openNotes();
+            expect(api.getNotes).toHaveBeenCalledWith(CHAT);
+            const rows = [...container.querySelectorAll('.whatschat-note')].map((row) => [
+                row.querySelector('small')?.textContent,
+                row.querySelector('textarea')?.value,
+            ]);
+            expect(rows).toEqual([
+                ['Sat 2 Jan 2027, 17:03', 'Alice got home.'],
+                ['Fri 1 Jan 2027, 21:15', 'Alice started a new job.'],
+            ]);
+        });
+
+        it('saves a changed note straight away, without marking the settings as unsaved', async () => {
+            await openNotes();
+            type($('[data-role="note-text"]'), 'Alice got home late.');
+            await flush();
+            expect(api.changeNotes).toHaveBeenCalledWith(CHAT, { edit: { id: 'b', text: 'Alice got home late.' } });
+            expect($('[data-action="save"]').classList.contains('whatschat-unsaved')).toBe(false);
+        });
+
+        it('deletes a note with the button, or by emptying it', async () => {
+            await openNotes();
+            $('[data-action="delete-note"]').click();
+            await flush();
+            type($('[data-role="note-text"]'), ' ');
+            await flush();
+            expect(api.changeNotes.mock.calls).toEqual([[CHAT, { remove: ['b'] }], [CHAT, { remove: ['b'] }]]);
+        });
+
+        it('writes notes on request, and starts again only after asking', async () => {
+            await openNotes();
+            $('[data-action="write-notes"]').click();
+            await flush();
+            expect(memory.catchUp).toHaveBeenCalledWith(CHAT, expect.any(Function));
+            expect(api.clearNotes).not.toHaveBeenCalled();
+
+            const confirm = vi.fn(() => false);
+            vi.stubGlobal('confirm', confirm);
+            window.confirm = confirm;
+            $('[data-action="restart-notes"]').click();
+            await flush();
+            expect(api.clearNotes).not.toHaveBeenCalled();
+            confirm.mockReturnValue(true);
+            $('[data-action="restart-notes"]').click();
+            await flush();
+            expect(api.clearNotes).toHaveBeenCalledWith(CHAT);
+            expect(memory.catchUp).toHaveBeenCalledTimes(2);
+        });
+
+        it('explains itself for a contact without a chat yet', async () => {
+            panel.showConfig({ ...structuredClone(CONFIG), contacts: [{ id: '+447700900123', characterAvatar: 'Seraphina.png' }] });
+            await openNotes();
+            expect(api.getNotes).not.toHaveBeenCalled();
+            expect($('[data-role="notes-text"]').textContent).toContain('once they have messaged');
+        });
     });
 });

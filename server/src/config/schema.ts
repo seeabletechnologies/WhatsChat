@@ -138,6 +138,17 @@ export const configSchema = z
                 idleReloadMs: z.number().int().min(0).max(24 * 3_600_000).default(5 * 60_000),
             })
             .prefault({}),
+        /** Helping the character keep track of time, in the contact's time zone. */
+        memory: z
+            .object({
+                /** Show the character when each text was sent and what time it is now. */
+                times: z.boolean().default(true),
+                /** Keep dated notes of what happened, for when the chat no longer fits in the prompt. */
+                notes: z.boolean().default(true),
+                /** Write notes each time this many new messages have built up. */
+                every: z.number().int().min(5).max(200).default(20),
+            })
+            .prefault({}),
         /** Limits on characters texting first. Switched on per contact. */
         proactive: z
             .object({
@@ -153,7 +164,7 @@ export const configSchema = z
                 checkInAfterMs: msRangeSchema.default({ min: 8 * HOUR_MS, max: 24 * HOUR_MS }),
                 /** Chance that a given good morning or good night is considered at all. */
                 dailyChance: z.number().min(0).max(1).default(0.6),
-                /** Blank = the server's time zone. */
+                /** Blank = the server's time zone. Used wherever a contact's own time matters. */
                 timeZone: timeZoneSchema.default(''),
             })
             .prefault({}),

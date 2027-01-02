@@ -1,7 +1,7 @@
 // @ts-check
 import { describe, expect, it, vi } from 'vitest';
 import { BatchProcessor } from '../batch-processor.js';
-import { batch, fakeBridge } from './fakes.js';
+import { batch, fakeBridge, fakeMemory } from './fakes.js';
 
 /** @param {Partial<{ claim: any, reply: any, fail: any, answer: any }>} [overrides] */
 function fakeApi(overrides = {}) {
@@ -23,6 +23,7 @@ function processor(api, bridge, restore = true) {
     return new BatchProcessor({
         api: /** @type {any} */ (api),
         bridge,
+        memory: fakeMemory(),
         settings: () => ({ restorePreviousChat: restore }),
         setIntervalImpl: () => 0,
         clearIntervalImpl: () => undefined,
@@ -150,6 +151,7 @@ describe('BatchProcessor', () => {
         const p = new BatchProcessor({
             api: /** @type {any} */ (api),
             bridge,
+            memory: fakeMemory(),
             settings: () => ({ restorePreviousChat: false }),
             rereadChat: true,
             beforeClaim: () => allow,
@@ -234,6 +236,7 @@ describe('BatchProcessor', () => {
         const p = new BatchProcessor({
             api: /** @type {any} */ (api),
             bridge,
+            memory: fakeMemory(),
             settings: () => ({ restorePreviousChat: true }),
             setIntervalImpl: (callback) => {
                 renew = callback;
@@ -247,5 +250,61 @@ describe('BatchProcessor', () => {
         /** @type {() => void} */ (/** @type {unknown} */ (renew))();
         expect(api.claim).toHaveBeenCalledTimes(2);
         expect(cleared).toHaveBeenCalledWith(42);
+    });
+
+    describe('notes', () => {
+        /** @param {any} api @param {ReturnType<typeof fakeMemory>} memory @param {import('../st-bridge.js').Bridge} bridge */
+        const withMemory = (api, memory, bridge) =>
+            new BatchProcessor({
+                api, bridge, memory, settings: () => ({ restorePreviousChat: true }), setIntervalImpl: () => 0, clearIntervalImpl: () => undefined,
+            });
+
+        it('brings them up to date after a reply, once the previous chat is back', async () => {
+            const memory = fakeMemory();
+            const { bridge, log } = fakeBridge({
+                generateReply: () => {
+                    log.push(`answering ${memory.answering}`);
+                    return Promise.resolve('hi');
+                },
+            });
+            memory.afterReply.mockImplementation(() => {
+                log.push('notes');
+                return Promise.resolve();
+            });
+            const p = withMemory(fakeApi(), memory, bridge);
+            p.offer(batch());
+            await p.whenIdle();
+            expect(log).toContain('answering +447700900123');
+            expect(log.slice(-2)).toEqual(['restoreChat Other - chat', 'notes']);
+            expect(memory.answering).toBe('');
+            expect(memory.afterReply).toHaveBeenCalledWith({
+                characterAvatar: 'Seraphina.png', chatFile: 'Seraphina - WhatsApp', contactId: '+447700900123',
+            });
+        });
+
+        it('lets someone waiting for a reply go first, and skips them if the reply failed', async () => {
+            const memory = fakeMemory();
+            const p = withMemory(fakeApi(), memory, fakeBridge().bridge);
+            p.offer(batch({ id: 'a' }));
+            p.offer(batch({ id: 'b' }));
+            await p.whenIdle();
+            expect(memory.afterReply).toHaveBeenCalledOnce();
+
+            const failing = fakeMemory();
+            const broken = fakeBridge({ generateReply: () => Promise.reject(new Error('no API')) });
+            const q = withMemory(fakeApi(), failing, broken.bridge);
+            q.offer(batch());
+            await q.whenIdle();
+            expect(failing.afterReply).not.toHaveBeenCalled();
+            expect(failing.answering).toBe('');
+        });
+
+        it('passes on when the text was really sent', async () => {
+            const { bridge } = fakeBridge();
+            const p = withMemory(fakeApi({ claim: vi.fn(() => Promise.resolve({ ok: true, batch: batch({ receivedAt: 1234 }) })) }), fakeMemory(), bridge);
+            p.offer(batch());
+            await p.whenIdle();
+            expect(bridge.addUserMessage).toHaveBeenCalledWith('hey\nyou there?', 1234);
+        });
     });
 });

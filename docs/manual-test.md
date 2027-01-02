@@ -83,6 +83,17 @@ Before starting: SillyTavern is running with a working AI connection, WhatsChat 
 - [ ] Don't answer two messages in a row. The panel says **Paused**, and **Try now** is refused. Write back: it's no longer paused.
 - [ ] Leave it on for a few days. Nothing arrives during quiet hours (check with a contact in another time zone if you have one), and never more than the daily limit.
 
+## Time and memory
+
+- [ ] Under **Time and memory**, check **Your time zone** and Save.
+- [ ] Text "im back home". Half an hour or more later, ask "how long have i been home?". The answer is about right.
+- [ ] Ask "what time is it?". It matches your phone. If a card or author's note uses `{{time}}`, it agrees.
+- [ ] The contact's chat in SillyTavern shows no times or notes inside the messages, and neither do the texts you receive.
+- [ ] Open **What the character remembers** on a contact and click **Write notes now**. Notes appear, and their times match the messages they're about.
+- [ ] Change one note and delete another. Close and reopen the list: both changes are still there.
+- [ ] Keep chatting for 30 messages or so. New notes appear by themselves.
+- [ ] Your own chats with other characters aren't affected.
+
 ## Shutdown
 
 - [ ] Send a message with the **Busy** style and stop SillyTavern (Ctrl-C) while the reply is waiting to be sent. SillyTavern exits within a few seconds, and the queued messages are sent before it exits.

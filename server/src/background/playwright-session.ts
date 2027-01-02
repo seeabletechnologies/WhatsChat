@@ -18,7 +18,7 @@ const SETTINGS_LOAD = /\/api\/settings\/get(?:[?#]|$)/;
 const CHROMIUM_ARGS = ['--disable-dev-shm-usage', '--disable-gpu', '--no-first-run', '--mute-audio'];
 
 /** Launches headless Chromium through Playwright and opens one page for SillyTavern. */
-export const launchWithPlaywright: Launcher = async ({ executablePath, httpCredentials, logger }) => {
+export const launchWithPlaywright: Launcher = async ({ executablePath, httpCredentials, timeZone, logger }) => {
     const { chromium } = await import('playwright-core');
     const browser = await chromium.launch({
         headless: true,
@@ -37,6 +37,7 @@ export const launchWithPlaywright: Launcher = async ({ executablePath, httpCrede
             serviceWorkers: 'block',
             viewport: { width: 1280, height: 900 },
             ...(httpCredentials ? { httpCredentials } : {}),
+            ...(timeZone ? { timezoneId: timeZone } : {}),
         });
         await context.addInitScript({ content: `globalThis.${WORKER_FLAG} = true;` });
         await context.route(BLOCKED_REQUESTS, (route) =>

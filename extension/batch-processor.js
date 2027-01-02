@@ -7,6 +7,8 @@
  * Some batches carry no message but a question for the character, such as whether it would text
  * first. Those are asked quietly; only an answer the server accepts goes into the chat.
  *
+ * After a reply, the character's notes are brought up to date if it's time to (memory.js).
+ *
  * If the contact cut off the character's last reply, the chat is first corrected to show only
  * what was actually sent.
  */
@@ -22,6 +24,7 @@ export class BatchProcessor {
      * @param {{
      *   api: Pick<ApiClient, 'claim' | 'reply' | 'fail' | 'answer'>,
      *   bridge: Bridge,
+     *   memory: Pick<import('./memory.js').ChatMemory, 'answering' | 'afterReply'>,
      *   settings: () => { restorePreviousChat: boolean },
      *   beforeClaim?: (batch: BatchView) => boolean | Promise<boolean>,
      *   rereadChat?: boolean,
@@ -34,6 +37,7 @@ export class BatchProcessor {
     constructor(options) {
         this.api = options.api;
         this.bridge = options.bridge;
+        this.memory = options.memory;
         this.settings = options.settings;
         /** Return false to leave a batch unclaimed (e.g. because the page is about to reload). */
         this.beforeClaim = options.beforeClaim ?? (() => true);
@@ -117,6 +121,8 @@ export class BatchProcessor {
         const previous = this.bridge.getActiveChat();
         /** @type {string | undefined} */
         let chatFile;
+        let replied = false;
+        this.memory.answering = batch.contactId;
 
         try {
             await this.bridge.waitUntilIdle();
@@ -135,6 +141,7 @@ export class BatchProcessor {
                 characterName: opened.characterName,
                 userName: this.bridge.userName(),
             });
+            replied = result.ok;
             if (!result.ok) {
                 this.bridge.notify(`The reply to ${who} wasn't sent (${describeReason(result.reason)}).`, 'warning');
             }
@@ -145,6 +152,7 @@ export class BatchProcessor {
             await this.api.fail(batch.id, message, chatFile).catch(() => undefined);
         } finally {
             this.clearIntervalImpl(renew);
+            this.memory.answering = '';
             if (this.settings().restorePreviousChat) {
                 try {
                     await this.bridge.restoreChat(previous);
@@ -153,6 +161,10 @@ export class BatchProcessor {
                 }
             }
         }
+        // Someone else waiting for a reply comes first; the notes can wait for the next one.
+        if (replied && chatFile && this.waiting.size === 0) {
+            await this.memory.afterReply({ characterAvatar: batch.characterAvatar, chatFile, contactId: batch.contactId });
+        }
     }
 
     /**
@@ -160,7 +172,7 @@ export class BatchProcessor {
      * @param {BatchView} batch
      */
     async writeReply(batch) {
-        await this.bridge.addUserMessage(batch.text);
+        await this.bridge.addUserMessage(batch.text, batch.receivedAt);
         if (batch.note) this.bridge.setNote(batch.note);
         try {
             return await this.bridge.generateReply();

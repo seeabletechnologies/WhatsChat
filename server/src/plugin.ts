@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { EventEmitter } from 'node:events';
 import path from 'node:path';
 import type { Router } from 'express';
-import { BackgroundBrowser, type BackgroundStatus } from './background/background-browser.js';
+import { BackgroundBrowser, type BackgroundSettings, type BackgroundStatus } from './background/background-browser.js';
 import { LoginStore } from './background/login-store.js';
 import { localServerUrl } from './background/server-url.js';
 import type { Launcher } from './background/session.js';
 import type { Config } from './config/schema.js';
 import { ConfigStore } from './config/store.js';
 import { BridgeService } from './core/bridge-service.js';
+import { NotesStore } from './core/notes-store.js';
 import { ProactiveCoordinator } from './core/proactive.js';
 import { FileProactiveStore } from './core/proactive-store.js';
 import { createRng, randomSeed } from './core/random.js';
@@ -61,6 +62,7 @@ export async function createPlugin(router: Router, options: PluginOptions): Prom
     const scheduler = options.scheduler ?? systemScheduler;
     const store = new ConfigStore(path.join(options.dataDir, 'config.json'), logger);
     const login = new LoginStore(path.join(options.dataDir, 'background-login.json'), logger);
+    const notes = new NotesStore(path.join(options.dataDir, 'notes'), logger, randomUUID);
     const hub = new SseHub(scheduler, randomUUID, logger, options.heartbeatMs, options.clientGraceMs);
 
     // Routes first, so a failure further down still leaves the status endpoint mounted.
@@ -73,6 +75,7 @@ export async function createPlugin(router: Router, options: PluginOptions): Prom
             return service;
         },
         store,
+        notes,
         hub,
         logger,
         background: {
@@ -115,7 +118,7 @@ export async function createPlugin(router: Router, options: PluginOptions): Prom
         launcher: options.launcher,
         scheduler,
         logger,
-        settings: () => store.get().background,
+        settings: () => backgroundSettings(store.get()),
         login: () => login.get(),
     });
     background = hidden;
@@ -168,14 +171,18 @@ export async function createPlugin(router: Router, options: PluginOptions): Prom
                 await hidden.stop();
                 await running.close();
                 await proactiveStore.flush();
+                await notes.flush();
             })();
             return closing;
         },
     };
 }
 
+function backgroundSettings(config: Config): BackgroundSettings {
+    const { enabled, executablePath, url } = config.background;
+    return { enabled, executablePath, url, timeZone: config.proactive.timeZone };
+}
+
 function backgroundSettingsChanged(next: Config, previous: Config): boolean {
-    const a = next.background;
-    const b = previous.background;
-    return a.enabled !== b.enabled || a.executablePath !== b.executablePath || a.url !== b.url;
+    return JSON.stringify(backgroundSettings(next)) !== JSON.stringify(backgroundSettings(previous));
 }

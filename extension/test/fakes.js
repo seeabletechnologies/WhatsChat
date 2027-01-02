@@ -35,6 +35,11 @@ export function fakeBridge(overrides = {}) {
         clearNote: vi.fn(() => {
             log.push('clearNote');
         }),
+        setTimeNote: vi.fn(),
+        setMemories: vi.fn(),
+        messageTime: (message) => (message.send_date ? Date.parse(message.send_date) : null),
+        readChat: vi.fn(() => Promise.resolve({ messages: [], characterName: 'Seraphina' })),
+        askPlainly: vi.fn(() => Promise.resolve('NOTHING')),
         generateReply: vi.fn(() => {
             log.push('generateReply');
             return Promise.resolve('Seraphina: hello!');
@@ -72,6 +77,11 @@ export function fakeBridge(overrides = {}) {
         ...overrides,
     };
     return { bridge, log };
+}
+
+/** Stands in for ChatMemory where notes aren't what's being tested. */
+export function fakeMemory() {
+    return { answering: '', afterReply: vi.fn(() => Promise.resolve()), catchUp: vi.fn(() => Promise.resolve(0)) };
 }
 
 /**

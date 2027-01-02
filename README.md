@@ -143,6 +143,38 @@ You can change the daily number, the quiet hours and when it stops in the panel.
 - How sensible it is depends on your AI. A small model may say yes too often, or miss things worth following up.
 - Automated messages nobody asked for are the sort of thing WhatsApp looks for. Only switch this on for people who know about it and are happy to get them.
 
+## Time and memory
+
+SillyTavern saves when each message was sent, but never tells the AI. And once a chat is too long to send in full, the oldest messages drop off. So "im back home" at 5pm turns into "they're home", with no idea since when. WhatsChat fixes both for your contacts' chats, and leaves your other chats alone.
+
+**The character knows when things were said.** Each text from the contact reaches the AI with its time, and with how long the gap was if it was half an hour or more. The character is also told the date and time now. This works for messages you already have.
+
+**It keeps dated notes.** Every 20 new messages or so, the AI writes down what's worth remembering. WhatsChat then adds the time itself, from the message the note is about, so the AI can't get it wrong. The character sees the notes with every reply:
+
+```
+Yesterday, Fri 1 Jan 2027
+- 21:15: Alice started a new job.
+Today, Sat 2 Jan 2027
+- 17:03: Alice got home from work.
+```
+
+When the notes get long, older ones are combined into shorter ones that keep their dates.
+
+To read them, open **What the character remembers** on a contact. Tap a note to change it, or delete it. **Write notes now** reads everything that hasn't been noted yet, and **Start again** throws the notes away and rereads the whole chat.
+
+### Good to know
+
+- **Set your time zone** under **Time and memory**, especially if SillyTavern runs on a server, whose clock is often in another zone. A contact who lives elsewhere can have their own.
+- **Dates in character cards and author's notes** (`{{time}}`, `{{date}}`) follow that time zone too when background replies are on. They don't follow a contact's own time zone. If the two differ, the character is told that the contact's time is the right one.
+- **Nothing is added to your chats.** The times and notes only go into what the AI reads, so you won't see them in SillyTavern.
+- **It costs about one extra AI request per 20 messages.** A long existing chat is caught up a part at a time, with one extra request after each reply, or all at once with **Write notes now**.
+- **Turn off SillyTavern's own Summarize** for these chats. Its summaries have no times, so the two can disagree.
+- **Don't combine it with an extension that gives the story its own clock.** These chats run on real time.
+- Notes don't change when you edit or delete old messages. Change the note, or use **Start again**.
+- How good the notes are depends on your AI. The times don't.
+
+You can turn off the times and the notes separately.
+
 ## How it behaves
 
 - **Quick messages are grouped.** People often send a thought as several quick messages. WhatsChat waits until they stop for a few seconds (6 by default), then hands them to the character as one message.
@@ -178,6 +210,7 @@ Everything WhatsChat stores is in `plugins/whatschat/data/` (or the folder named
 - `config.json` holds your settings and contacts.
 - `auth/` is the WhatsApp session, effectively the key to the account. It's only readable by your user. Don't share it.
 - `proactive.json` holds what texting first needs: when each person last wrote, when their character last texted, and what it plans to ask about. It's only readable by your user.
+- `notes/` holds what each character remembers, one file per chat. It's only readable by your user.
 - `background-login.json` holds the SillyTavern login for background replies, if you saved one. It's only readable by your user.
 
 **Log out of WhatsApp** in the panel unlinks this computer from the phone and deletes `auth/`.
@@ -194,6 +227,8 @@ Everything WhatsChat stores is in `plugins/whatschat/data/` (or the folder named
 | "Couldn't reply to …" pop-up | SillyTavern couldn't generate. Usually the AI connection is down, or the mapped chat or character was deleted. The message is skipped. |
 | "The reply … wasn't sent (it was empty …)" | After removing narration and formatting, nothing was left. Try the instruction note, or a different style. |
 | A character never texts first | Look at the line under the contact. It must have been messaged first, and it may simply have chosen not to. Click **Try now** to test. "It couldn't be asked" means SillyTavern isn't connected to the AI. |
+| The character has the time wrong | Check **Your time zone** under **Time and memory**, and the contact's own time zone if it has one. Then click **Save**. |
+| No notes appear | They start once about 26 messages have built up. Click **Write notes now** to see what goes wrong, if anything. "The AI's answer wasn't in the form asked for" usually means the model is too small for the job. |
 | Background: "Chromium is not installed" | In `plugins/whatschat`, run `npm run browser:install` as the user that runs SillyTavern, then click **Try again**. |
 | Background: "Chromium is missing system libraries" | Run `sudo env "PATH=$PATH" npm run browser:deps` once in `plugins/whatschat`, then **Try again**. |
 | Background: "SillyTavern asks for a username and password" / "didn't accept the login" | Enter or fix the login under **SillyTavern login and advanced options**. WhatsChat doesn't keep retrying a wrong password, so SillyTavern won't lock this machine out. |

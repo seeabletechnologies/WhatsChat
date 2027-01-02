@@ -10,6 +10,7 @@
 
 import { ApiClient } from './api-client.js';
 import { BatchProcessor } from './batch-processor.js';
+import { ChatMemory } from './memory.js';
 import { describeVersionProblem } from './settings-model.js';
 import { SettingsPanel } from './settings-ui.js';
 import { createBridge } from './st-bridge.js';
@@ -22,7 +23,8 @@ let activated = false;
 
 /** Every code file of the panel. */
 export const FILES = [
-    'api-client.js', 'batch-processor.js', 'index.js', 'settings-model.js', 'settings-ui.js', 'st-bridge.js', 'version.js', 'worker.js',
+    'api-client.js', 'batch-processor.js', 'index.js', 'memory.js', 'notes.js', 'settings-model.js', 'settings-ui.js', 'st-bridge.js',
+    'times.js', 'version.js', 'worker.js',
 ];
 
 /**
@@ -33,6 +35,19 @@ function refetchFiles() {
     for (const file of FILES) fetch(new URL(file, import.meta.url), { cache: 'reload' }).catch(() => undefined);
 }
 
+/**
+ * SillyTavern calls the global function named in manifest.json before it builds each prompt.
+ * @param {ChatMemory} memory
+ */
+function interceptPrompts(memory) {
+    /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (globalThis))['whatschatBeforePrompt'] = (
+        /** @type {STChatMessage[]} */ messages,
+        /** @type {number} */ _contextSize,
+        /** @type {() => void} */ _abort,
+        /** @type {string} */ type,
+    ) => memory.beforePrompt(messages, type);
+}
+
 /** Manifest `activate` hook. */
 export async function onActivate() {
     if (activated) return;
@@ -41,21 +56,26 @@ export async function onActivate() {
     const bridge = createBridge();
     if (isBackgroundWorker()) {
         const api = new ApiClient({ headers: () => bridge.requestHeaders(), role: 'worker' });
+        const memory = new ChatMemory({ api, bridge });
+        interceptPrompts(memory);
         // Don't await: SillyTavern waits for this hook before it finishes loading.
         bridge.onReady(() => {
-            startWorker({ api, bridge });
+            startWorker({ api, bridge, memory });
         });
         return;
     }
 
     const api = new ApiClient({ headers: () => bridge.requestHeaders() });
-    const panel = new SettingsPanel({ api, bridge });
+    const memory = new ChatMemory({ api, bridge });
+    interceptPrompts(memory);
+    const panel = new SettingsPanel({ api, bridge, memory });
     /** @type {Record<string, any> | null} */
     let config = null;
 
     const processor = new BatchProcessor({
         api,
         bridge,
+        memory,
         settings: () => ({ restorePreviousChat: config?.['sillytavern']?.['restorePreviousChat'] ?? true }),
     });
 

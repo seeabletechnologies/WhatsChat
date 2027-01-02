@@ -39,13 +39,18 @@ export function resolveNote(config: Config, contact: ContactConfig | undefined):
 
 /** Limits on the character texting this contact first, in the contact's own time zone. */
 export function resolveRules(config: Config, contact: ContactConfig): Rules {
-    const { quietStart, quietEnd, timeZone, ...limits } = config.proactive;
+    const { quietStart, quietEnd, ...limits } = config.proactive;
     return {
         ...limits,
         quietStart: parseClock(quietStart) ?? 0,
         quietEnd: parseClock(quietEnd) ?? 0,
-        timeZone: contact.timeZone || timeZone || serverTimeZone(),
+        timeZone: resolveTimeZone(config, contact),
     };
+}
+
+/** The contact's own time zone. */
+export function resolveTimeZone(config: Config, contact: ContactConfig): string {
+    return contact.timeZone || config.proactive.timeZone || serverTimeZone();
 }
 
 /** Drop keys whose value is undefined, so spreading can't overwrite a preset value with undefined. */

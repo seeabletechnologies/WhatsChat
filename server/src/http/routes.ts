@@ -2,8 +2,11 @@ import type { Request, Response, Router } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import type { AiHealth, BackgroundStatus } from '../background/background-browser.js';
+import { resolveTimeZone } from '../config/resolve.js';
+import type { Config, ContactConfig } from '../config/schema.js';
 import type { ConfigStore } from '../config/store.js';
 import type { BridgeEvent, BridgeService, BridgeStatus } from '../core/bridge-service.js';
+import { type ChatNotes, type ChatRef, newNoteSchema, type NotesStore, noteTextSchema } from '../core/notes-store.js';
 import type { ProactiveStatus, TryResult } from '../core/proactive.js';
 import type { Logger } from '../util/logger.js';
 import { VERSION } from '../version.js';
@@ -31,6 +34,7 @@ export interface RouteDeps {
     /** Read on every request, because the service is created after the routes are registered. */
     readonly service: BridgeService;
     store: ConfigStore;
+    notes: NotesStore;
     hub: SseHub;
     logger: Logger;
     background: BackgroundControl;
@@ -56,6 +60,37 @@ const failBody = z.object({
 });
 const loginBody = z.object({ username: z.string().max(200), password: z.string().max(500).optional() });
 const healthBody = z.object({ connected: z.boolean(), api: z.string().max(100) });
+
+/**
+ * Which chat to keep notes for. `contactId` is only needed while the contact's first message is
+ * being answered: their new chat isn't in the config until the reply is in.
+ */
+const chatRefSchema = z.object({
+    characterAvatar: z.string().min(1).max(500),
+    chatFile: z.string().min(1).max(500),
+    contactId: z.string().max(100).optional(),
+});
+type LinkedChatRef = z.infer<typeof chatRefSchema>;
+const time = z.number().int().min(0);
+const notesChangeBody = chatRefSchema.extend({
+    read: z.object({ from: time.nullable(), to: time }).optional(),
+    add: z.array(newNoteSchema).max(200).optional(),
+    remove: z.array(z.string().max(100)).max(1_000).optional(),
+    edit: z.object({ id: z.string().max(100), text: noteTextSchema }).optional(),
+});
+
+/** What the page needs to put times and notes in front of the character. */
+export type NotesView =
+    | { readonly linked: false }
+    | ({
+          readonly linked: true;
+          readonly timeZone: string;
+          /** Show the character the time of each text. */
+          readonly times: boolean;
+          /** Keep notes in this chat. */
+          readonly keep: boolean;
+          readonly every: number;
+      } & ChatNotes);
 
 type Handler = (req: Request, res: Response) => Promise<void> | void;
 
@@ -177,6 +212,30 @@ export function registerRoutes(router: Router, deps: RouteDeps): void {
         res.json(fullStatus(deps));
     }));
 
+    // Dated notes of what happened in a contact's chat, and how to show it the time.
+    router.get('/notes', handle(async (req, res) => {
+        const chat = parse(chatRefSchema, req.query, res);
+        if (chat) res.json(await notesView(deps, chat));
+    }));
+
+    router.post('/notes', handle(async (req, res) => {
+        const body = parseBody(notesChangeBody, req, res);
+        if (!body) return;
+        if (!linkedContact(store.get(), body)) {
+            res.status(404).json({ ok: false, reason: 'not-linked' });
+            return;
+        }
+        const result = await deps.notes.change(body, body);
+        res.status(result.ok ? 200 : 409).json(result);
+    }));
+
+    router.delete('/notes', handle(async (req, res) => {
+        const chat = parse(chatRefSchema, req.query, res);
+        if (!chat) return;
+        await deps.notes.clear(chat);
+        res.json({ ok: true });
+    }));
+
     // A tab saw SillyTavern's settings, a character or a lorebook change. The hidden page
     // reloads before its next reply so it doesn't use (or save) an out-of-date copy.
     router.post('/background/stale', handle((_req, res) => {
@@ -217,6 +276,23 @@ export function fullStatus(deps: RouteDeps): FullStatus {
         background: deps.background.status(),
         proactive: deps.proactive.status(),
     };
+}
+
+/** The contact whose texts go into this chat, if any. */
+function linkedContact(config: Config, chat: LinkedChatRef): ContactConfig | undefined {
+    return config.contacts.find(
+        (contact) =>
+            contact.characterAvatar === chat.characterAvatar &&
+            (contact.chatFile === undefined ? contact.id === chat.contactId : contact.chatFile === chat.chatFile),
+    );
+}
+
+async function notesView(deps: RouteDeps, chat: ChatRef & LinkedChatRef): Promise<NotesView> {
+    const config = deps.store.get();
+    const contact = linkedContact(config, chat);
+    if (!contact) return { linked: false };
+    const { times, notes: keep, every } = config.memory;
+    return { linked: true, timeZone: resolveTimeZone(config, contact), times, keep, every, ...(await deps.notes.get(chat)) };
 }
 
 const isWorker = (role: ClientRole): boolean => role === 'worker';
@@ -280,7 +356,11 @@ function idParam(req: Request): string {
 }
 
 function parseBody<T>(schema: z.ZodType<T>, req: Request, res: Response): T | null {
-    const result = schema.safeParse(req.body);
+    return parse(schema, req.body, res);
+}
+
+function parse<T>(schema: z.ZodType<T>, input: unknown, res: Response): T | null {
+    const result = schema.safeParse(input);
     if (result.success) return result.data;
     res.status(400).json({
         error: 'Invalid request',

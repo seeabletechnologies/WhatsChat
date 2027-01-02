@@ -11,9 +11,16 @@
 
 const SCRIPT_URL = '/script.js';
 const NOTE_KEY = 'whatschat_realistic_note';
-/** Fallbacks for extension_prompt_types.IN_CHAT and extension_prompt_roles.SYSTEM. */
+const TIME_KEY = 'whatschat_time';
+const MEMORIES_KEY = 'whatschat_memories';
+/** Values of extension_prompt_types and extension_prompt_roles. */
+const IN_PROMPT = 0;
 const IN_CHAT = 1;
 const SYSTEM_ROLE = 0;
+/** A text that reached SillyTavern this long after it was sent keeps its own time. */
+const LATE_MS = 60_000;
+/** Room for the AI's answer to a plain question, including any thinking it does first. */
+const PLAIN_ANSWER_TOKENS = 2_048;
 
 /**
  * @typedef {{ kind: 'character', characterAvatar: string, chatFile: string | null }
@@ -32,9 +39,17 @@ const SYSTEM_ROLE = 0;
  * @property {() => ActiveChat | null} getActiveChat
  * @property {(timeoutMs?: number) => Promise<void>} waitUntilIdle Wait until SillyTavern isn't generating or saving.
  * @property {(target: ChatTarget) => Promise<OpenedChat>} openChat Open the mapped chat, creating one if none is mapped.
- * @property {(text: string) => Promise<void>} addUserMessage Post text as the user, exactly as if typed.
+ * @property {(text: string, sentAt?: number) => Promise<void>} addUserMessage Post text as the user,
+ *   exactly as if typed. `sentAt` is when they really sent it, if that was earlier.
  * @property {(note: string) => void} setNote Inject the realistic-text note into bridge generations only.
  * @property {() => void} clearNote
+ * @property {(text: string) => void} setTimeNote What to say about the time, after the last message. "" = nothing.
+ * @property {(text: string) => void} setMemories Notes to show before the chat. "" = nothing.
+ * @property {(message: { send_date?: string }) => number | null} messageTime When a message was sent.
+ * @property {(target: { characterAvatar: string, chatFile: string }) => Promise<{ messages: STChatMessage[], characterName: string }>} readChat
+ *   Read a saved chat without opening it.
+ * @property {(prompt: { system: string, user: string }) => Promise<string>} askPlainly Ask the AI
+ *   something on its own, without the character or the open chat.
  * @property {() => Promise<string>} generateReply Generate the character's reply and return its text.
  * @property {(prompt: string) => Promise<string>} askQuietly Ask the character something with the
  *   whole chat in view, without adding the question or the answer to the chat.
@@ -169,6 +184,13 @@ export function createBridge(deps = {}) {
         if (after && loadedChat !== undefined) after.chat = loadedChat;
     }
 
+    /** @param {{ send_date?: string }} message */
+    function messageTime(message) {
+        if (!message.send_date) return null;
+        const at = getContext().timestampToMoment(message.send_date).valueOf();
+        return Number.isFinite(at) ? at : null;
+    }
+
     return {
         requestHeaders: () => getContext().getRequestHeaders(),
 
@@ -208,8 +230,53 @@ export function createBridge(deps = {}) {
             return { chatFile, characterName: characterName() };
         },
 
-        async addUserMessage(text) {
-            await (await script()).sendMessageAsUser(text, '');
+        async addUserMessage(text, sentAt) {
+            const message = await (await script()).sendMessageAsUser(text, '');
+            const added = messageTime(message);
+            if (sentAt === undefined || added === null || added - sentAt < LATE_MS) return;
+            // It was held up, e.g. because the server was off. Keep the chat in order, though.
+            const before = messageTime(getContext().chat.at(-2) ?? {});
+            message.send_date = new Date(Math.max(sentAt, (before ?? 0) + 1)).toISOString();
+            await getContext().saveChat();
+        },
+
+        messageTime,
+
+        setTimeNote(text) {
+            getContext().setExtensionPrompt(TIME_KEY, text, IN_CHAT, 0, false, SYSTEM_ROLE);
+        },
+
+        setMemories(text) {
+            getContext().setExtensionPrompt(MEMORIES_KEY, text, IN_PROMPT, 0, false, SYSTEM_ROLE);
+        },
+
+        async readChat(target) {
+            const characterName = getContext().characters[characterIndex(target.characterAvatar)]?.name ?? '';
+            const response = await fetchImpl('/api/chats/get', {
+                method: 'POST',
+                headers: getContext().getRequestHeaders(),
+                body: JSON.stringify({ ch_name: characterName, file_name: target.chatFile, avatar_url: target.characterAvatar }),
+                cache: 'no-cache',
+            });
+            if (!response.ok) throw new Error(`Could not read the chat "${target.chatFile}"`);
+            /** @type {unknown} */
+            const data = await response.json();
+            // The first line of a chat file describes the chat; the rest are messages.
+            const messages = (Array.isArray(data) ? data : []).filter((entry) => typeof entry?.mes === 'string');
+            return { messages, characterName };
+        },
+
+        async askPlainly({ system, user }) {
+            const answer = await getContext().generateRaw({
+                systemPrompt: system,
+                prompt: user,
+                responseLength: PLAIN_ANSWER_TOKENS,
+                trimNames: false,
+            });
+            if (typeof answer !== 'string' || answer.trim() === '') {
+                throw new Error('SillyTavern did not produce an answer. Check that an API is connected.');
+            }
+            return answer;
         },
 
         setNote(note) {

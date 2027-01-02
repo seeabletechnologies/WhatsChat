@@ -6,10 +6,11 @@
     "js": "extension/index.js",
     "css": "extension/style.css",
     "author": "Lewis Johnson",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "homePage": "https://github.com/kbm8fb8gsf-sudo/WhatsChat",
     "minimum_client_version": "1.19.0",
     "auto_update": false,
+    "generate_interceptor": "whatschatBeforePrompt",
     "hooks": {
         "activate": "onActivate"
     }

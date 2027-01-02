@@ -4,10 +4,12 @@
  * renders it and sends changes back.
  */
 
+import { describeNoteTime } from './notes.js';
 import {
     checkContacts,
     contactToForm,
     describeBackground,
+    describeNotes,
     describeProactive,
     describeStatus,
     describeTryProblem,
@@ -32,11 +34,12 @@ const TEMPLATE_URL = new URL('./settings.html', import.meta.url);
 
 export class SettingsPanel {
     /**
-     * @param {{ api: ApiClient, bridge: Bridge }} deps
+     * @param {{ api: ApiClient, bridge: Bridge, memory: Pick<import('./memory.js').ChatMemory, 'catchUp'> }} deps
      */
     constructor(deps) {
         this.api = deps.api;
         this.bridge = deps.bridge;
+        this.memory = deps.memory;
         /** @type {HTMLElement | null} */
         this.root = null;
         /** @type {Record<string, any> | null} The config the form was last filled from. */
@@ -174,6 +177,9 @@ export class SettingsPanel {
         this.input('[data-setting="backgroundEnabled"]').checked = config['background']['enabled'];
         this.input('[data-setting="backgroundExecutablePath"]').value = config['background']['executablePath'];
         this.input('[data-setting="backgroundUrl"]').value = config['background']['url'];
+        this.input('[data-setting="memoryTimes"]').checked = config['memory']['times'];
+        this.input('[data-setting="memoryNotes"]').checked = config['memory']['notes'];
+        this.input('[data-setting="memoryEvery"]').value = String(config['memory']['every']);
         const proactive = config['proactive'];
         for (const key of PROACTIVE_CHECKBOXES) this.input(`[data-setting="${key}"]`).checked = proactive[key];
         this.input('[data-setting="maxPerDay"]').value = String(proactive['maxPerDay']);
@@ -211,6 +217,16 @@ export class SettingsPanel {
         field('timeZone').value = form.timeZone;
         onClick(row, 'try', () => this.tryTextingFirst(form.id), this.bridge);
         onClick(row, 'clear-follow-ups', () => this.api.clearFollowUps(form.id), this.bridge);
+
+        const notes = /** @type {HTMLDetailsElement} */ (row.querySelector('[data-role="notes"]'));
+        notes.addEventListener('toggle', () => {
+            if (!notes.open) return;
+            this.showNotes(notes, form.id).catch((/** @type {unknown} */ error) => {
+                this.bridge.notify(error instanceof Error ? error.message : String(error), 'error');
+            });
+        });
+        onClick(notes, 'write-notes', () => this.writeNotes(notes, form.id, false), this.bridge);
+        onClick(notes, 'restart-notes', () => this.writeNotes(notes, form.id, true), this.bridge);
 
         const characterSelect = field('characterAvatar');
         const chatSelect = field('chatFile');
@@ -342,6 +358,12 @@ export class SettingsPanel {
             executablePath: this.input('[data-setting="backgroundExecutablePath"]').value.trim(),
             url: this.input('[data-setting="backgroundUrl"]').value.trim(),
         };
+        config['memory'] = {
+            ...config['memory'],
+            times: this.input('[data-setting="memoryTimes"]').checked,
+            notes: this.input('[data-setting="memoryNotes"]').checked,
+            every: Number(this.input('[data-setting="memoryEvery"]').value),
+        };
         config['proactive'] = {
             ...config['proactive'],
             ...Object.fromEntries(PROACTIVE_CHECKBOXES.map((key) => [key, this.input(`[data-setting="${key}"]`).checked])),
@@ -371,6 +393,93 @@ export class SettingsPanel {
         else this.bridge.notify(describeTryProblem(result.reason), 'warning');
     }
 
+    // ---- notes ----
+
+    /**
+     * The saved chat a contact's texts go into, if there is one yet.
+     * @param {string} contactId
+     * @returns {import('./api-client.js').ChatRef | null}
+     */
+    chatOf(contactId) {
+        const contacts = /** @type {Record<string, any>[]} */ (this.latest?.['contacts'] ?? []);
+        const contact = contacts.find((c) => c['id'] === contactId);
+        return contact?.['chatFile'] ? { characterAvatar: contact['characterAvatar'], chatFile: contact['chatFile'] } : null;
+    }
+
+    /**
+     * Notes are saved as soon as they're changed; the Save button is only for settings.
+     * @param {HTMLElement} box
+     * @param {string} contactId
+     */
+    async showNotes(box, contactId) {
+        const chat = this.chatOf(contactId);
+        const view = chat ? await this.api.getNotes(chat) : /** @type {const} */ ({ linked: false });
+        part(box, 'notes-text').textContent = describeNotes(view);
+        const notes = view.linked ? view.notes : [];
+        /** @type {HTMLElement} */ (box.querySelector('[data-action="restart-notes"]')).hidden = notes.length === 0;
+        part(box, 'notes-list').replaceChildren(
+            ...notes.toReversed().map((note) => {
+                const row = document.createElement('div');
+                row.className = 'whatschat-note';
+                const time = document.createElement('small');
+                time.textContent = describeNoteTime(note, view.linked ? view.timeZone : 'UTC');
+                const text = document.createElement('textarea');
+                text.className = 'text_pole';
+                text.rows = 2;
+                text.value = note.text;
+                text.dataset['role'] = 'note-text';
+                const remove = document.createElement('div');
+                remove.className = 'menu_button fa-solid fa-trash';
+                remove.title = 'Delete this note';
+                remove.dataset['action'] = 'delete-note';
+                row.append(time, text, remove);
+
+                /** @param {import('./api-client.js').NotesChange} change */
+                const change = async (change) => {
+                    if (chat) await this.api.changeNotes(chat, change);
+                    await this.showNotes(box, contactId);
+                };
+                text.addEventListener('change', () => {
+                    const edited = text.value.trim();
+                    change(edited ? { edit: { id: note.id, text: edited } } : { remove: [note.id] }).catch(
+                        (/** @type {unknown} */ error) => {
+                            this.bridge.notify(error instanceof Error ? error.message : String(error), 'error');
+                        },
+                    );
+                });
+                onClick(row, 'delete-note', () => change({ remove: [note.id] }), this.bridge);
+                return row;
+            }),
+        );
+    }
+
+    /**
+     * @param {HTMLElement} box
+     * @param {string} contactId
+     * @param {boolean} restart Delete the notes first, so the whole chat is read again
+     */
+    async writeNotes(box, contactId, restart) {
+        const chat = this.chatOf(contactId);
+        if (!chat) {
+            await this.showNotes(box, contactId);
+            return;
+        }
+        if (restart) {
+            if (!window.confirm('Delete these notes, including any you changed, and have the AI read the whole chat again?')) return;
+            await this.api.clearNotes(chat);
+        }
+        const status = part(box, 'notes-text');
+        status.textContent = 'Reading the chat\u2026';
+        try {
+            const added = await this.memory.catchUp(chat, ({ read, total }) => {
+                status.textContent = `Reading the chat\u2026 ${String(read)} of ${String(total)} messages`;
+            });
+            this.bridge.notify(added === 0 ? 'Nothing new to note' : `Added ${String(added)} ${added === 1 ? 'note' : 'notes'}`, 'success');
+        } finally {
+            await this.showNotes(box, contactId);
+        }
+    }
+
     // ---- wiring ----
 
     bindEvents() {
@@ -379,7 +488,8 @@ export class SettingsPanel {
             if (
                 /** @type {HTMLElement} */ (event.target).closest('.inline-drawer-content') &&
                 !isEnabledToggle(event.target) &&
-                !isLoginField(event.target)
+                !isLoginField(event.target) &&
+                !isNote(event.target)
             ) {
                 this.setDirty(true);
             }
@@ -519,6 +629,16 @@ function fillOptions(select, options) {
 /** @param {EventTarget | null} target */
 function isLoginField(target) {
     return target instanceof HTMLElement && (target.dataset['role'] ?? '').startsWith('login-');
+}
+
+/** @param {EventTarget | null} target */
+function isNote(target) {
+    return target instanceof HTMLElement && target.dataset['role'] === 'note-text';
+}
+
+/** @param {HTMLElement} scope @param {string} role */
+function part(scope, role) {
+    return /** @type {HTMLElement} */ (scope.querySelector(`[data-role="${role}"]`));
 }
 
 /** @param {EventTarget | null} target */

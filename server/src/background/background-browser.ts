@@ -11,6 +11,8 @@ export interface BackgroundSettings {
     executablePath: string;
     /** Manual override for SillyTavern's address. Blank = the address SillyTavern announced. */
     url: string;
+    /** The time zone for {{time}} and {{date}} in cards and notes. Blank = the server's. */
+    timeZone: string;
 }
 
 export type BackgroundState = 'off' | 'waiting' | 'starting' | 'running' | 'error';
@@ -167,6 +169,7 @@ export class BackgroundBrowser {
             session = await this.options.launcher({
                 logger: this.options.logger,
                 ...(settings.executablePath.trim() ? { executablePath: settings.executablePath.trim() } : {}),
+                ...(settings.timeZone ? { timeZone: settings.timeZone } : {}),
                 ...(login ? { httpCredentials: login } : {}),
             });
             if (generation !== this.generation) {

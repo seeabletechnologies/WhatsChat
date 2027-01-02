@@ -280,6 +280,22 @@ export function describeProactive(status, formatTime) {
     return lines.join(' ');
 }
 
+/**
+ * What to show above a contact's notes.
+ * @param {import('./api-client.js').NotesView} view
+ */
+export function describeNotes(view) {
+    if (!view.linked) return 'Save this contact first. Notes start once they have messaged the character.';
+    if (!view.keep && view.notes.length === 0) return 'Notes are turned off under Time and memory.';
+    if (view.notes.length === 0) {
+        return view.readTo === null
+            ? `No notes yet. They're written after about ${String(view.every)} messages, or press the button.`
+            : 'Nothing worth noting so far.';
+    }
+    const count = view.notes.length === 1 ? '1 note' : `${String(view.notes.length)} notes`;
+    return `${count}, newest first. Tap one to change it.${view.keep ? '' : ' Notes are turned off, so these are not being used.'}`;
+}
+
 /** Why "Try now" did nothing. @param {string} reason */
 export function describeTryProblem(reason) {
     switch (reason) {

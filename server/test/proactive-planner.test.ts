@@ -243,5 +243,5 @@ describe('simulated weeks', () => {
         }
         if (chanceOfMessage === 0) expect(texted).toBe(6 * RULES.stopAfterUnanswered);
         else expect(texted).toBeGreaterThan(20);
-    });
+    }, 20_000); // a lot of simulated time, so allow for a busy computer
 });

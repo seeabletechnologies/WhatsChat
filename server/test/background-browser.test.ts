@@ -77,7 +77,7 @@ let background: BackgroundBrowser;
 
 beforeEach(() => {
     vi.useFakeTimers({ now: 0 });
-    settings = { enabled: true, executablePath: '', url: '' };
+    settings = { enabled: true, executablePath: '', url: '', timeZone: '' };
     login = null;
     launches = [];
     sessions = [];
@@ -143,12 +143,14 @@ describe('BackgroundBrowser', () => {
 
     it('passes the Chrome path and the login (for HTTP basic auth) to the launcher', async () => {
         settings.executablePath = ' /usr/bin/chromium ';
+        settings.timeZone = 'Europe/London';
         login = { username: 'me', password: 'secret' };
         background.serverStarted(URL_);
         await background.restart();
         await vi.advanceTimersByTimeAsync(0);
         expect(launches[0]).toMatchObject({
             executablePath: '/usr/bin/chromium',
+            timeZone: 'Europe/London',
             httpCredentials: { username: 'me', password: 'secret' },
         });
     });

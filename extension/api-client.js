@@ -35,6 +35,32 @@ export const API_BASE = '/api/plugins/whatschat';
  */
 
 /**
+ * @typedef {object} ChatRef
+ * @property {string} characterAvatar
+ * @property {string} chatFile
+ * @property {string} [contactId] The contact being answered, whose new chat may not be saved yet
+ */
+
+/**
+ * @typedef {object} ChatNotes
+ * @property {number | null} readTo Everything sent up to then has been read for notes
+ * @property {import('./notes.js').Note[]} notes Oldest first
+ */
+
+/**
+ * @typedef {{ linked: false }
+ *   | ({ linked: true, timeZone: string, times: boolean, keep: boolean, every: number } & ChatNotes)} NotesView
+ */
+
+/**
+ * @typedef {object} NotesChange
+ * @property {{ from: number | null, to: number }} [read]
+ * @property {import('./notes.js').NewNote[]} [add]
+ * @property {string[]} [remove]
+ * @property {{ id: string, text: string }} [edit]
+ */
+
+/**
  * @typedef {object} TransportStatus
  * @property {'disabled' | 'connecting' | 'pairing' | 'connected' | 'reconnecting' | 'logged_out' | 'error'} state
  * @property {string} [pairingCode]
@@ -130,12 +156,14 @@ export class ApiClient {
      * @param {string} path
      * @param {unknown} [body]
      * @param {number[]} [acceptedStatuses] Non-2xx statuses whose JSON body is a normal answer.
+     * @param {number} [timeoutMs]
      * @returns {Promise<any>}
      */
-    async request(method, path, body, acceptedStatuses = []) {
+    async request(method, path, body, acceptedStatuses = [], timeoutMs) {
         /** @type {RequestInit} */
         const init = { method, headers: { ...this.headers(), 'Content-Type': 'application/json' } };
         if (body !== undefined) init.body = JSON.stringify(body);
+        if (timeoutMs !== undefined) init.signal = AbortSignal.timeout(timeoutMs);
         const response = await this.fetchImpl(`${this.base}${path}`, init);
         /** @type {unknown} */
         let json = null;
@@ -245,6 +273,30 @@ export class ApiClient {
         return this.request('DELETE', `/proactive/${encodeURIComponent(contactId)}/follow-ups`);
     }
 
+    /**
+     * The notes for a chat, if a contact's texts go into it.
+     * @param {ChatRef} chat
+     * @param {number} [timeoutMs]
+     * @returns {Promise<NotesView>}
+     */
+    getNotes(chat, timeoutMs) {
+        return this.request('GET', `/notes?${chatQuery(chat)}`, undefined, [], timeoutMs);
+    }
+
+    /**
+     * @param {ChatRef} chat
+     * @param {NotesChange} change
+     * @returns {Promise<{ ok: true, chat: ChatNotes } | { ok: false, reason: string }>}
+     */
+    changeNotes(chat, change) {
+        return this.request('POST', '/notes', { ...chat, ...change }, [409]);
+    }
+
+    /** Delete a chat's notes, so it is read again from the start. @param {ChatRef} chat */
+    clearNotes(chat) {
+        return this.request('DELETE', `/notes?${chatQuery(chat)}`);
+    }
+
     /** Tell the hidden background copy that SillyTavern's data changed, so it reloads. */
     markStale() {
         return this.request('POST', '/background/stale');
@@ -332,6 +384,11 @@ export class ApiClient {
             source?.close();
         };
     }
+}
+
+/** @param {ChatRef} chat */
+function chatQuery(chat) {
+    return new URLSearchParams(Object.entries(chat)).toString();
 }
 
 /**

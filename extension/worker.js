@@ -44,6 +44,7 @@ export function needsReload({ loadedAt, lastActivityAt, staleAt, now, idleReload
  * @param {{
  *   api: ApiClient,
  *   bridge: Bridge,
+ *   memory: import('./memory.js').ChatMemory,
  *   reload?: () => void,
  *   now?: () => number,
  *   scope?: Record<string, unknown>,
@@ -64,6 +65,7 @@ export function startWorker(deps) {
     const processor = new BatchProcessor({
         api: deps.api,
         bridge: deps.bridge,
+        memory: deps.memory,
         // Nobody is looking at this page, so there's no chat to go back to.
         settings: () => ({ restorePreviousChat: false }),
         rereadChat: true,

@@ -276,6 +276,49 @@ describe('texting first', () => {
     });
 });
 
+describe('notes', () => {
+    const CHAT = { characterAvatar: 'Seraphina.png', chatFile: 'chat-1' };
+    const query = (chat: Record<string, string>): string => `/notes?${new URLSearchParams(chat).toString()}`;
+    const HOME = Date.parse('2027-01-02T17:03:00Z');
+
+    it('keeps dated notes for a contact\u2019s chat', async () => {
+        await api('PUT', '/config', { ...BASE_CONFIG, proactive: { timeZone: 'Europe/London' } });
+        expect((await api('GET', query(CHAT))).json).toEqual({
+            linked: true, timeZone: 'Europe/London', times: true, keep: true, every: 20, readTo: null, notes: [],
+        });
+        const added = await api('POST', '/notes', { ...CHAT, read: { from: null, to: HOME }, add: [{ at: HOME, text: 'Alice got home.' }] });
+        expect(added.status).toBe(200);
+        const view = (await api('GET', query(CHAT))).json as { readTo: number; notes: { id: string }[] };
+        expect(view).toMatchObject({ readTo: HOME, notes: [{ at: HOME, text: 'Alice got home.' }] });
+
+        await api('POST', '/notes', { ...CHAT, edit: { id: view.notes[0]?.id, text: 'Alice got home late.' } });
+        expect((await api('GET', query(CHAT))).json).toMatchObject({ notes: [{ at: HOME, text: 'Alice got home late.' }] });
+        expect((await api('DELETE', query(CHAT))).status).toBe(200);
+        expect((await api('GET', query(CHAT))).json).toMatchObject({ readTo: null, notes: [] });
+    });
+
+    it('only covers chats that belong to a contact', async () => {
+        for (const chat of [{ ...CHAT, chatFile: 'chat-2' }, { ...CHAT, characterAvatar: 'Other.png' }]) {
+            expect((await api('GET', query(chat))).json).toEqual({ linked: false });
+            expect((await api('POST', '/notes', { ...chat, add: [{ at: 1, text: 'x' }] })).status).toBe(404);
+        }
+    });
+
+    it('covers a contact\u2019s first chat while it is being answered', async () => {
+        await api('PUT', '/config', { ...BASE_CONFIG, contacts: [{ id: ALICE, characterAvatar: 'Seraphina.png', timeZone: 'Asia/Tokyo' }] });
+        expect((await api('GET', query(CHAT))).json).toEqual({ linked: false });
+        expect((await api('GET', query({ ...CHAT, contactId: ALICE }))).json).toMatchObject({ linked: true, timeZone: 'Asia/Tokyo' });
+    });
+
+    it('refuses notes written from an out-of-date copy, and nonsense', async () => {
+        await api('POST', '/notes', { ...CHAT, read: { from: null, to: 100 } });
+        const late = await api('POST', '/notes', { ...CHAT, read: { from: null, to: 200 }, add: [{ at: 1, text: 'x' }] });
+        expect(late).toEqual({ status: 409, json: { ok: false, reason: 'out-of-date' } });
+        expect((await api('POST', '/notes', { ...CHAT, add: [{ at: 1, text: '  ' }] })).status).toBe(400);
+        expect((await api('GET', '/notes')).status).toBe(400);
+    });
+});
+
 describe('background replies', () => {
     async function enableBackground(): Promise<void> {
         await api('PUT', '/config', { ...BASE_CONFIG, background: { enabled: true, url: 'http://127.0.0.1:1/' } });

@@ -25,7 +25,9 @@ export function cleanReply(raw: string, options: CleanerOptions): string {
     text = removeReasoning(text);
     text = removeOoc(text);
     text = stripHtml(text);
+    text = stripTimes(text);
     text = stripNamePrefixes(text, options.names);
+    text = stripTimes(text);
     if (options.stripMarkdown) text = stripMarkdown(text);
     text = handleActions(text, options.actions);
     text = unwrapQuotedLines(text);
@@ -55,6 +57,16 @@ function removeOoc(text: string): string {
         .replace(/\[\s*OOC\s*:[\s\S]*?\]/gi, REMOVED)
         .replace(/\(\s*OOC\s*:[^)]*\)/gi, REMOVED)
         .replace(/^[ \t]*OOC[ \t]*:.*$/gim, REMOVED);
+}
+
+/**
+ * "[Fri 2 Jan, 17:03] hey": the character copied the times it's shown on the contact's texts.
+ * Keep in step with STAMP in extension/times.js.
+ */
+const STAMP = /^[ \t]*\[(?:[a-z]{3,9},? )?(?:\d{1,2} [a-z]{3,9}(?: \d{4})?,? )?\d{1,2}:\d{2}\b[^\]\n]*\][ \t]*/gim;
+
+function stripTimes(text: string): string {
+    return text.replace(STAMP, '');
 }
 
 const ENTITIES: Readonly<Record<string, string>> = {

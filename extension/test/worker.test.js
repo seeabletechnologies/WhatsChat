@@ -1,7 +1,7 @@
 // @ts-check
 import { describe, expect, it, vi } from 'vitest';
 import { isBackgroundWorker, needsReload, startWorker } from '../worker.js';
-import { batch, fakeBridge } from './fakes.js';
+import { batch, fakeBridge, fakeMemory } from './fakes.js';
 
 describe('isBackgroundWorker', () => {
     it('is true only when the server plugin set the flag', () => {
@@ -58,7 +58,7 @@ describe('startWorker', () => {
         let time = 1_000;
         /** @type {Record<string, unknown>} */
         const scope = {};
-        const processor = startWorker({ api: /** @type {any} */ (api), bridge, reload, now: () => time, scope, storage });
+        const processor = startWorker({ api: /** @type {any} */ (api), bridge, memory: /** @type {any} */ (fakeMemory()), reload, now: () => time, scope, storage });
         return {
             api,
             bridge,
